@@ -270,9 +270,11 @@ class AccountsModule {
 
           <!-- Card Footer Actions -->
           <div style="background:var(--bg-surface-secondary); padding:10px 16px; border-top:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline btn-xs" onclick="window.accountsModule.openEditModal('${window.escapeHTML(acc.id)}')" style="font-weight:600;">
-              ✏️ Edit
-            </button>
+            ${window.auth && window.auth.canEditFinance() ? `
+              <button type="button" class="btn btn-outline btn-xs" onclick="window.accountsModule.openEditModal('${window.escapeHTML(acc.id)}')" style="font-weight:600;">
+                ✏️ Edit
+              </button>
+            ` : '<span></span>'}
             <button type="button" class="btn btn-outline btn-xs" onclick="window.accountsModule.filterTransactionsByAccount('${window.escapeHTML(acc.id)}')" style="font-weight:600; color:var(--navy);">
               📊 Transactions &rarr;
             </button>
@@ -355,6 +357,11 @@ class AccountsModule {
   }
 
   openEditModal(accountId) {
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('You do not have permission to edit financial accounts.', 'warning');
+      return;
+    }
+
     const list = window.store.data.accounts || [];
     const acc = list.find(a => a.id === accountId);
     if (!acc) {

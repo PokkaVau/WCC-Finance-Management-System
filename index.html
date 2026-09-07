@@ -346,6 +346,7 @@
                     <th>Party / Member</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody id="transactions-table-body">
@@ -386,6 +387,7 @@
                     <th>Payment Method</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody id="expenses-table-body">
@@ -425,6 +427,7 @@
                     <th>Account / Channel</th>
                     <th>Amount</th>
                     <th>Status</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody id="income-table-body">
@@ -1728,6 +1731,389 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-resolve-reset-request')">Cancel</button>
           <button type="submit" class="btn btn-primary">Confirm & Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT EXPENSE -->
+  <div class="modal-backdrop" id="modal-edit-expense">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Expense Record</h3>
+        <button class="close-btn" onclick="window.UI.closeModal('modal-edit-expense')">&times;</button>
+      </div>
+      <form onsubmit="window.expensesModule.handleEditSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" name="expenseId" id="edit-expense-id">
+
+          <div style="background:var(--accent-subtle); padding:10px 14px; border-radius:var(--radius-md); margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+            Editing ID: <strong id="edit-expense-id-display" class="code-pill">-</strong> &bull; Correcting data entry errors
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Expense Date <span class="required">*</span></label>
+              <input type="date" name="date" id="edit-expense-date" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Amount (BDT ৳) <span class="required">*</span></label>
+              <input type="number" name="amount" id="edit-expense-amount" class="form-control" required min="1" step="any">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Linked Activity / Project <span class="required">*</span></label>
+            <select name="activityId" id="edit-expense-activity" class="form-select select-activity-list" required></select>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Expense Category <span class="required">*</span></label>
+              <select name="category" id="edit-expense-category" class="form-select select-expense-category-list" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Payment Method</label>
+              <select name="paymentMethod" id="edit-expense-payment-method" class="form-select">
+                <option value="Cash">Cash</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="background:var(--accent-subtle); border:1px solid var(--accent-light); padding:12px 14px; border-radius:var(--radius-md); margin-bottom:16px;">
+            <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; cursor:pointer;">
+              <input type="checkbox" name="isMemberPersonalExpense" id="edit-chk-is-personal-expense" onchange="window.expensesModule.toggleEditPersonalExpense(this.checked)">
+              <span>Paid by Member using Personal Money (Pending Reimbursement)</span>
+            </label>
+          </div>
+
+          <div class="form-group" id="edit-group-paid-by-member" style="display:none;">
+            <label class="form-label">Person / Member who paid personal money <span class="required">*</span></label>
+            <input type="text" name="paidByMember" id="edit-input-paid-by-member" list="datalist-members" class="form-control" placeholder="Select member or type name...">
+          </div>
+
+          <div class="form-group" id="edit-group-expense-account">
+            <label class="form-label">Deduct from WCC Account / Vault</label>
+            <select name="accountId" id="edit-expense-account" class="form-select select-account-list"></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Vendor / Supplier / Recipient Name</label>
+            <input type="text" name="vendorOrMember" id="edit-expense-vendor" list="datalist-vendors" class="form-control">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Description / Item Details <span class="required">*</span></label>
+            <textarea name="description" id="edit-expense-description" class="form-control" required></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Invoice / Receipt / Voucher Ref #</label>
+              <input type="text" name="referenceNumber" id="edit-expense-reference" class="form-control">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Internal Remarks</label>
+              <input type="text" name="remarks" id="edit-expense-remarks" class="form-control">
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-edit-expense')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT INCOME -->
+  <div class="modal-backdrop" id="modal-edit-income">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Income Record</h3>
+        <button class="close-btn" onclick="window.UI.closeModal('modal-edit-income')">&times;</button>
+      </div>
+      <form onsubmit="window.incomeModule.handleEditSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" name="incomeId" id="edit-income-id">
+
+          <div style="background:var(--accent-subtle); padding:10px 14px; border-radius:var(--radius-md); margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+            Editing ID: <strong id="edit-income-id-display" class="code-pill">-</strong> &bull; Correcting data entry errors
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Date Received <span class="required">*</span></label>
+              <input type="date" name="date" id="edit-income-date" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Amount (BDT ৳) <span class="required">*</span></label>
+              <input type="number" name="amount" id="edit-income-amount" class="form-control" required min="1" step="any">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Income Type <span class="required">*</span></label>
+              <select name="incomeType" id="edit-income-type" class="form-select" required>
+                <option value="Donation">Donation</option>
+                <option value="Project Grant">Project Grant</option>
+                <option value="Sponsorship">Sponsorship</option>
+                <option value="Membership Fee">Membership Fee</option>
+                <option value="Event Contribution">Event Contribution</option>
+                <option value="Fundraising">Fundraising</option>
+                <option value="Service Income">Service Income</option>
+                <option value="Other Income">Other Income</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Deposit Account / Vault <span class="required">*</span></label>
+              <select name="accountId" id="edit-income-account" class="form-select select-account-list" required></select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Source / Donor Name <span class="required">*</span></label>
+            <input type="text" name="sourceOrDonor" id="edit-income-source" class="form-control" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Linked Activity / Project (Optional)</label>
+            <select name="activityId" id="edit-income-activity" class="form-select select-activity-list"></select>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Payment Method</label>
+              <select name="paymentMethod" id="edit-income-payment-method" class="form-select">
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+                <option value="Cash">Cash</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Deposit Reference / Bank TXN #</label>
+              <input type="text" name="referenceNumber" id="edit-income-reference" class="form-control">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Remarks</label>
+            <input type="text" name="remarks" id="edit-income-remarks" class="form-control">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-edit-income')">Cancel</button>
+          <button type="submit" class="btn btn-navy">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT ADVANCE -->
+  <div class="modal-backdrop" id="modal-edit-advance">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Operational Advance</h3>
+        <button class="close-btn" onclick="window.UI.closeModal('modal-edit-advance')">&times;</button>
+      </div>
+      <form onsubmit="window.advancesModule.handleEditSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" name="advanceId" id="edit-adv-id">
+
+          <div style="background:var(--accent-subtle); padding:10px 14px; border-radius:var(--radius-md); margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+            Editing Advance: <strong id="edit-adv-id-display" class="code-pill">-</strong>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Member <span class="required">*</span></label>
+              <select name="memberId" id="edit-adv-member" class="form-select select-member-list" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Advance Amount (BDT ৳) <span class="required">*</span></label>
+              <input type="number" name="advanceAmount" id="edit-adv-amount" class="form-control" required min="1">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Linked Activity <span class="required">*</span></label>
+            <select name="activityId" id="edit-adv-activity" class="form-select select-activity-list" required></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Purpose of Advance <span class="required">*</span></label>
+            <input type="text" name="purpose" id="edit-adv-purpose" class="form-control" required>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Disbursal Date <span class="required">*</span></label>
+              <input type="date" name="disbursementDate" id="edit-adv-date" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Disburse from Account <span class="required">*</span></label>
+              <select name="accountId" id="edit-adv-account" class="form-select select-account-list" required></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Payment Channel</label>
+              <select name="paymentMethod" id="edit-adv-payment-method" class="form-select">
+                <option value="Cash">Cash</option>
+                <option value="bKash">bKash</option>
+                <option value="Nagad">Nagad</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Payment Reference #</label>
+              <input type="text" name="paymentReference" id="edit-adv-reference" class="form-control">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Notes</label>
+            <input type="text" name="notes" id="edit-adv-notes" class="form-control">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-edit-advance')">Cancel</button>
+          <button type="submit" class="btn btn-navy">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT ACTIVITY -->
+  <div class="modal-backdrop" id="modal-edit-activity">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Activity / Project</h3>
+        <button class="close-btn" onclick="window.UI.closeModal('modal-edit-activity')">&times;</button>
+      </div>
+      <form onsubmit="window.activitiesModule.handleEditSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" name="activityId" id="edit-act-id">
+
+          <div style="background:var(--accent-subtle); padding:10px 14px; border-radius:var(--radius-md); margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+            Editing Activity: <strong id="edit-act-id-display" class="code-pill">-</strong>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Activity Name <span class="required">*</span></label>
+            <input type="text" name="name" id="edit-act-name" class="form-control" required>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Activity Type <span class="required">*</span></label>
+              <select name="type" id="edit-act-type" class="form-select" required>
+                <option value="Health Camp">Health Camp</option>
+                <option value="Event">Event</option>
+                <option value="Campaign">Campaign</option>
+                <option value="Meeting">Meeting</option>
+                <option value="Training">Training</option>
+                <option value="Office Operation">Office Operation</option>
+                <option value="Project">Project</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Approved Budget (BDT ৳) <span class="required">*</span></label>
+              <input type="number" name="budget" id="edit-act-budget" class="form-control" required min="0">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Start Date <span class="required">*</span></label>
+              <input type="date" name="startDate" id="edit-act-start-date" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">End Date</label>
+              <input type="date" name="endDate" id="edit-act-end-date" class="form-control">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Location</label>
+              <input type="text" name="location" id="edit-act-location" class="form-control">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Responsible Lead Person</label>
+              <input type="text" name="responsiblePerson" id="edit-act-lead" class="form-control">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Description & Objectives</label>
+            <textarea name="description" id="edit-act-description" class="form-control"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Internal Notes</label>
+            <input type="text" name="notes" id="edit-act-notes" class="form-control">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-edit-activity')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT REIMBURSEMENT -->
+  <div class="modal-backdrop" id="modal-edit-reimbursement">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Reimbursement Claim</h3>
+        <button class="close-btn" onclick="window.UI.closeModal('modal-edit-reimbursement')">&times;</button>
+      </div>
+      <form onsubmit="window.reimbursementsModule.handleEditSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" name="reimbursementId" id="edit-reim-id">
+
+          <div style="background:var(--accent-subtle); padding:10px 14px; border-radius:var(--radius-md); margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+            Claim ID: <strong id="edit-reim-id-display" class="code-pill">-</strong> &bull; Member: <strong id="edit-reim-member-display">-</strong>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Claim Amount (BDT ৳) <span class="required">*</span></label>
+            <input type="number" name="amount" id="edit-reim-amount" class="form-control" required min="1" step="any">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Expense Category <span class="required">*</span></label>
+            <select name="category" id="edit-reim-category" class="form-select select-expense-category-list" required></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Description <span class="required">*</span></label>
+            <textarea name="description" id="edit-reim-description" class="form-control" required></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Notes</label>
+            <input type="text" name="notes" id="edit-reim-notes" class="form-control">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-edit-reimbursement')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
         </div>
       </form>
     </div>

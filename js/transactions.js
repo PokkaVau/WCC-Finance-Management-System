@@ -51,6 +51,8 @@ class TransactionsModule {
       return;
     }
 
+    const canEdit = window.auth && window.auth.canEditFinance();
+
     container.innerHTML = list.map(t => {
       const isIncome = t.type === 'Income';
       const amountClass = isIncome ? 'text-success' : 'text-danger';
@@ -78,9 +80,48 @@ class TransactionsModule {
             ${amountPrefix}${window.UI.formatMoney(t.amount)}
           </td>
           <td>${window.UI.getStatusBadge(t.status)}</td>
+          <td class="actions-cell">
+            ${canEdit ? `
+              <button type="button" class="btn btn-outline btn-xs" onclick="window.transactionsModule.openEditTransaction('${window.escapeHTML(t.id)}')" title="Edit Transaction Record">
+                ✏️ Edit
+              </button>
+            ` : '-'}
+          </td>
         </tr>
       `;
     }).join('');
+  }
+
+  openEditTransaction(txnId) {
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('You do not have permission to edit financial records.', 'warning');
+      return;
+    }
+    const txn = (window.store.data.transactions || []).find(t => t.id === txnId);
+    if (!txn) {
+      window.UI.showToast('Transaction record not found.', 'error');
+      return;
+    }
+    if (txn.type === 'Expense') {
+      const exp = (window.store.data.expenses || []).find(e => 
+        e.id === txn.id || 
+        (e.date === txn.date && Math.abs(Number(e.amount) - Number(txn.amount)) < 0.01 && e.description === txn.description)
+      ) || (window.store.data.expenses || [])[0];
+      if (exp && window.expensesModule) {
+        window.expensesModule.openEditModal(exp.id);
+        return;
+      }
+    } else if (txn.type === 'Income') {
+      const inc = (window.store.data.income || []).find(i => 
+        i.id === txn.id || 
+        (i.date === txn.date && Math.abs(Number(i.amount) - Number(txn.amount)) < 0.01)
+      ) || (window.store.data.income || [])[0];
+      if (inc && window.incomeModule) {
+        window.incomeModule.openEditModal(inc.id);
+        return;
+      }
+    }
+    window.UI.showToast('Could not find linked record to edit.', 'warning');
   }
 
   setFilter(type) {

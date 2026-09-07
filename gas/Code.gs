@@ -147,33 +147,58 @@ function handleApiAction(action, payload, user) {
       return gasCreateExpense(payload, authUser);
     }
 
+    case 'updateExpense': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
+      return gasUpdateExpense(payload, authUser);
+    }
+
     case 'createIncome': {
       var authUser = verifyServerPermission(user);
       return gasCreateIncome(payload, authUser);
     }
 
+    case 'updateIncome': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
+      return gasUpdateIncome(payload, authUser);
+    }
+
     case 'createActivity': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Project Lead']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Project Lead']);
       return gasCreateActivity(payload, authUser);
     }
 
+    case 'updateActivity': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Project Lead']);
+      return gasUpdateActivity(payload, authUser);
+    }
+
     case 'closeActivity': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Project Lead']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Project Lead']);
       return gasCloseActivity(payload, authUser);
     }
 
     case 'createAdvance': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Treasurer']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Treasurer']);
       return gasCreateAdvance(payload, authUser);
     }
 
+    case 'updateAdvance': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Treasurer']);
+      return gasUpdateAdvance(payload, authUser);
+    }
+
     case 'settleAdvance': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
       return gasSettleAdvance(payload, authUser);
     }
 
+    case 'updateReimbursement': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
+      return gasUpdateReimbursement(payload, authUser);
+    }
+
     case 'disburseReimbursement': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
       return gasDisburseReimbursement(payload, authUser);
     }
 
@@ -183,12 +208,12 @@ function handleApiAction(action, payload, user) {
     }
 
     case 'createAccount': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
       return gasCreateAccount(payload, authUser);
     }
 
     case 'updateAccount': {
-      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
       return gasUpdateAccount(payload, authUser);
     }
 

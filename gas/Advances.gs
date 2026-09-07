@@ -146,3 +146,48 @@ function gasSettleAdvance(payload, user) {
     notes: payload.notes || ''
   };
 }
+
+function gasUpdateAdvance(payload, user) {
+  var advanceId = payload.advanceId || payload.id;
+  if (!advanceId) throw new Error('Advance ID is required for update.');
+
+  var advAmount = Number(payload.advanceAmount);
+  if (isNaN(advAmount) || advAmount <= 0 || !isFinite(advAmount) || advAmount > 100000000) {
+    throw new Error('Invalid advance amount: must be a positive number up to ৳100,000,000');
+  }
+
+  var advSheet = getSheet(GAS_CONFIG.SHEETS.ADVANCES);
+  var advData = advSheet.getDataRange().getValues();
+  var foundRow = -1;
+
+  for (var i = 1; i < advData.length; i++) {
+    if (advData[i][0] === advanceId) {
+      foundRow = i + 1;
+      break;
+    }
+  }
+
+  if (foundRow === -1) throw new Error('Advance record not found with ID: ' + advanceId);
+
+  advSheet.getRange(foundRow, 2).setValue(payload.memberId);
+  advSheet.getRange(foundRow, 3).setValue(payload.memberName);
+  advSheet.getRange(foundRow, 4).setValue(payload.activityId);
+  advSheet.getRange(foundRow, 5).setValue(payload.activityName);
+  advSheet.getRange(foundRow, 6).setValue(payload.purpose);
+  advSheet.getRange(foundRow, 7).setValue(advAmount);
+  advSheet.getRange(foundRow, 8).setValue(payload.disbursementDate);
+  advSheet.getRange(foundRow, 9).setValue(payload.paymentMethod);
+  advSheet.getRange(foundRow, 10).setValue(payload.accountId || '');
+  advSheet.getRange(foundRow, 11).setValue(payload.accountName || '');
+  if (payload.paymentReference !== undefined) advSheet.getRange(foundRow, 12).setValue(payload.paymentReference);
+  if (payload.notes !== undefined) advSheet.getRange(foundRow, 19).setValue(payload.notes);
+
+  gasLogAudit(user, 'Update Advance', 'Advances', advanceId, 'Updated advance for ' + payload.memberName + ': ৳' + advAmount);
+
+  return {
+    success: true,
+    id: advanceId,
+    advanceAmount: advAmount,
+    memberName: payload.memberName
+  };
+}

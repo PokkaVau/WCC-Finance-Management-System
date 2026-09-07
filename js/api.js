@@ -339,6 +339,97 @@ class ApiClient {
         return newExp;
       }
 
+      case 'updateExpense': {
+        if (!data.expenses) data.expenses = [];
+        const exp = data.expenses.find(e => e.id === payload.expenseId);
+        if (!exp) return null;
+
+        const oldAmount = Number(exp.amount || 0);
+        const oldAccountId = exp.accountId;
+        const oldWasPersonal = !!exp.isMemberPersonalExpense;
+        const newAmount = Number(payload.amount);
+        const newAccountId = payload.accountId;
+        const newIsPersonal = !!payload.isMemberPersonalExpense;
+
+        // Revert old balance impact
+        if (!oldWasPersonal && oldAccountId && data.accounts) {
+          const oldAcc = data.accounts.find(a => a.id === oldAccountId);
+          if (oldAcc) oldAcc.currentBalance += oldAmount;
+        } else if (oldWasPersonal && data.members) {
+          const member = data.members.find(m => m.name === exp.paidBy);
+          if (member) {
+            member.totalPersonalExpenses = Math.max(0, (member.totalPersonalExpenses || 0) - oldAmount);
+            member.currentOutstanding = Math.max(0, (member.currentOutstanding || 0) - oldAmount);
+          }
+        }
+
+        // Apply new values
+        exp.date = payload.date || exp.date;
+        exp.activityId = payload.activityId;
+        exp.activityName = payload.activityName;
+        exp.category = payload.category;
+        exp.description = payload.description;
+        exp.amount = newAmount;
+        exp.paymentMethod = payload.paymentMethod;
+        exp.accountId = newIsPersonal ? null : newAccountId;
+        exp.accountName = payload.accountName;
+        exp.paidBy = payload.paidBy;
+        exp.vendorOrMember = payload.vendorOrMember;
+        exp.referenceNumber = payload.referenceNumber || '';
+        exp.remarks = payload.remarks || '';
+        exp.isMemberPersonalExpense = newIsPersonal;
+        if (!newIsPersonal && exp.status === 'Pending Reimbursement') {
+          exp.status = 'Paid';
+        }
+
+        // Apply new balance impact
+        if (!newIsPersonal && newAccountId && data.accounts) {
+          const newAcc = data.accounts.find(a => a.id === newAccountId);
+          if (newAcc) newAcc.currentBalance -= newAmount;
+        } else if (newIsPersonal && data.members) {
+          const member = data.members.find(m => m.name === exp.paidBy);
+          if (member) {
+            member.totalPersonalExpenses = (member.totalPersonalExpenses || 0) + newAmount;
+            member.currentOutstanding = (member.currentOutstanding || 0) + newAmount;
+          }
+        }
+
+        // Sync linked reimbursement if exists
+        if (exp.reimbursementId && data.reimbursements) {
+          const reim = data.reimbursements.find(r => r.id === exp.reimbursementId);
+          if (reim) {
+            reim.amount = newAmount;
+            reim.category = exp.category;
+            reim.description = exp.description;
+            reim.activityId = exp.activityId;
+            reim.activityName = exp.activityName;
+          }
+        }
+
+        // Sync matching transaction
+        if (data.transactions) {
+          const txn = data.transactions.find(t => t.id === exp.id || (t.type === 'Expense' && (t.referenceNumber === exp.referenceNumber || (t.date === exp.date && t.description === exp.description))));
+          if (txn) {
+            txn.date = exp.date;
+            txn.activityId = exp.activityId;
+            txn.activityName = exp.activityName;
+            txn.category = exp.category;
+            txn.description = exp.description;
+            txn.amount = exp.amount;
+            txn.paymentMethod = exp.paymentMethod;
+            txn.accountId = exp.accountId;
+            txn.accountName = exp.accountName;
+            txn.paidBy = exp.paidBy;
+            txn.vendorOrMember = exp.vendorOrMember;
+            txn.referenceNumber = exp.referenceNumber;
+            txn.status = exp.status;
+          }
+        }
+
+        window.store.logAction('Update Expense', 'Expenses', exp.id, `Updated expense ${exp.id}: ৳${exp.amount} for ${exp.activityName}`);
+        return exp;
+      }
+
       case 'createIncome': {
         const incId = (serverResult && (serverResult.id || serverResult.incomeId)) ? (serverResult.id || serverResult.incomeId) : (payload.id || window.store.generateId(CONFIG.ID_PREFIXES.INCOME));
         const newInc = {
@@ -398,6 +489,64 @@ class ApiClient {
         return newInc;
       }
 
+      case 'updateIncome': {
+        if (!data.income) data.income = [];
+        const inc = data.income.find(i => i.id === payload.incomeId);
+        if (!inc) return null;
+
+        const oldAmount = Number(inc.amount || 0);
+        const oldAccountId = inc.accountId;
+        const newAmount = Number(payload.amount);
+        const newAccountId = payload.accountId;
+
+        // Revert old account balance addition
+        if (oldAccountId && data.accounts) {
+          const oldAcc = data.accounts.find(a => a.id === oldAccountId);
+          if (oldAcc) oldAcc.currentBalance -= oldAmount;
+        }
+
+        // Update fields
+        inc.date = payload.date || inc.date;
+        inc.incomeType = payload.incomeType;
+        inc.sourceOrDonor = payload.sourceOrDonor;
+        inc.activityId = payload.activityId || null;
+        inc.activityName = payload.activityName || 'General Fund';
+        inc.amount = newAmount;
+        inc.paymentMethod = payload.paymentMethod;
+        inc.accountId = newAccountId;
+        inc.accountName = payload.accountName;
+        inc.referenceNumber = payload.referenceNumber || '';
+        inc.remarks = payload.remarks || '';
+
+        // Apply new account balance addition
+        if (newAccountId && data.accounts) {
+          const newAcc = data.accounts.find(a => a.id === newAccountId);
+          if (newAcc) newAcc.currentBalance += newAmount;
+        }
+
+        // Sync corresponding transaction
+        if (data.transactions) {
+          const txn = data.transactions.find(t => t.id === inc.id || (t.type === 'Income' && (t.receivedFrom === inc.sourceOrDonor || t.referenceNumber === inc.referenceNumber)));
+          if (txn) {
+            txn.date = inc.date;
+            txn.activityId = inc.activityId;
+            txn.activityName = inc.activityName;
+            txn.category = inc.incomeType;
+            txn.description = `Income from ${inc.sourceOrDonor}`;
+            txn.amount = inc.amount;
+            txn.paymentMethod = inc.paymentMethod;
+            txn.accountId = inc.accountId;
+            txn.accountName = inc.accountName;
+            txn.receivedFrom = inc.sourceOrDonor;
+            txn.vendorOrMember = inc.sourceOrDonor;
+            txn.referenceNumber = inc.referenceNumber;
+          }
+        }
+
+        window.store.logAction('Update Income', 'Income', inc.id, `Updated income ${inc.id}: ৳${inc.amount} from ${inc.sourceOrDonor}`);
+        return inc;
+      }
+
       case 'createActivity': {
         const actId = (serverResult && (serverResult.id || serverResult.activityId)) ? (serverResult.id || serverResult.activityId) : (payload.id || window.store.generateId(CONFIG.ID_PREFIXES.ACTIVITY));
         const newAct = {
@@ -433,6 +582,25 @@ class ApiClient {
           act.status = 'Completed';
           window.store.logAction('Close Activity', 'Activities', act.id, `Marked activity "${act.name}" as Completed`);
         }
+        return act;
+      }
+
+      case 'updateActivity': {
+        if (!data.activities) data.activities = [];
+        const act = data.activities.find(a => a.id === payload.activityId);
+        if (!act) return null;
+
+        act.name = payload.name;
+        act.type = payload.type;
+        act.startDate = payload.startDate;
+        act.endDate = payload.endDate;
+        act.location = payload.location;
+        act.description = payload.description;
+        act.budget = Number(payload.budget || 0);
+        act.responsiblePerson = payload.responsiblePerson;
+        act.notes = payload.notes || '';
+
+        window.store.logAction('Update Activity', 'Activities', act.id, `Updated activity "${act.name}" (Budget: ৳${act.budget})`);
         return act;
       }
 
@@ -520,6 +688,45 @@ class ApiClient {
         return newSettlement;
       }
 
+      case 'updateAdvance': {
+        if (!data.advances) data.advances = [];
+        const adv = data.advances.find(a => a.id === payload.advanceId);
+        if (!adv) return null;
+
+        const oldAmount = Number(adv.advanceAmount || 0);
+        const oldAccountId = adv.accountId;
+        const newAmount = Number(payload.advanceAmount);
+        const newAccountId = payload.accountId;
+
+        // If not settled, adjust account balance impact
+        if (adv.status !== 'Settled') {
+          if (oldAccountId && data.accounts) {
+            const oldAcc = data.accounts.find(a => a.id === oldAccountId);
+            if (oldAcc) oldAcc.currentBalance += oldAmount;
+          }
+          if (newAccountId && data.accounts) {
+            const newAcc = data.accounts.find(a => a.id === newAccountId);
+            if (newAcc) newAcc.currentBalance -= newAmount;
+          }
+        }
+
+        adv.memberId = payload.memberId;
+        adv.memberName = payload.memberName;
+        adv.activityId = payload.activityId;
+        adv.activityName = payload.activityName;
+        adv.purpose = payload.purpose;
+        adv.advanceAmount = newAmount;
+        adv.disbursementDate = payload.disbursementDate;
+        adv.paymentMethod = payload.paymentMethod;
+        adv.accountId = newAccountId;
+        adv.accountName = payload.accountName;
+        adv.paymentReference = payload.paymentReference || '';
+        adv.notes = payload.notes || '';
+
+        window.store.logAction('Update Advance', 'Advances', adv.id, `Updated advance ${adv.id} for ${adv.memberName}: ৳${adv.advanceAmount}`);
+        return adv;
+      }
+
       case 'disburseReimbursement': {
         if (!data.reimbursements) data.reimbursements = [];
         const reim = data.reimbursements.find(r => r.id === payload.reimbursementId);
@@ -554,6 +761,41 @@ class ApiClient {
         }
 
         window.store.logAction('Disburse Reimbursement', 'Reimbursements', reim.id, `Paid ৳${reim.amount} reimbursement to ${reim.memberName}`);
+        return reim;
+      }
+
+      case 'updateReimbursement': {
+        if (!data.reimbursements) data.reimbursements = [];
+        const reim = data.reimbursements.find(r => r.id === payload.reimbursementId);
+        if (!reim) return null;
+
+        const oldAmount = Number(reim.amount || 0);
+        const newAmount = Number(payload.amount);
+
+        reim.amount = newAmount;
+        reim.category = payload.category;
+        reim.description = payload.description;
+        reim.notes = payload.notes || '';
+
+        // Sync linked expense if present
+        if (reim.expenseId && data.expenses) {
+          const exp = data.expenses.find(e => e.id === reim.expenseId);
+          if (exp) {
+            exp.amount = newAmount;
+            exp.category = reim.category;
+            exp.description = reim.description;
+          }
+        }
+
+        // Adjust member outstanding if not yet paid
+        if (data.members && reim.approvalStatus !== 'Paid') {
+          const member = data.members.find(m => m.id === reim.memberId || m.name === reim.memberName);
+          if (member) {
+            member.currentOutstanding = Math.max(0, (member.currentOutstanding || 0) - oldAmount + newAmount);
+          }
+        }
+
+        window.store.logAction('Update Reimbursement', 'Reimbursements', reim.id, `Updated claim ${reim.id}: ৳${reim.amount}`);
         return reim;
       }
 

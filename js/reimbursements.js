@@ -40,6 +40,8 @@ class ReimbursementsModule {
       return;
     }
 
+    const canEdit = window.auth && window.auth.canEditFinance();
+
     container.innerHTML = list.map(r => {
       const isPaid = r.approvalStatus === 'Paid';
       return `
@@ -59,13 +61,20 @@ class ReimbursementsModule {
           </td>
           <td>${window.UI.getStatusBadge(r.approvalStatus)}</td>
           <td class="actions-cell">
-            ${!isPaid ? `
-              <button class="btn btn-primary btn-sm" onclick="window.reimbursementsModule.initPayModal('${window.escapeHTML(r.id)}')">
-                Disburse Pay
-              </button>
-            ` : `
-              <span style="font-size:11.5px; color:var(--text-tertiary);">Paid on ${window.UI.formatDate(r.paymentDate)}</span>
-            `}
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              ${!isPaid ? `
+                <button class="btn btn-primary btn-sm" onclick="window.reimbursementsModule.initPayModal('${window.escapeHTML(r.id)}')">
+                  Disburse Pay
+                </button>
+              ` : `
+                <span style="font-size:11.5px; color:var(--text-tertiary);">Paid on ${window.UI.formatDate(r.paymentDate)}</span>
+              `}
+              ${canEdit && !isPaid ? `
+                <button class="btn btn-outline btn-sm" onclick="window.reimbursementsModule.openEditModal('${window.escapeHTML(r.id)}')">
+                  ✏️ Edit
+                </button>
+              ` : ''}
+            </div>
           </td>
         </tr>
       `;
@@ -118,6 +127,82 @@ class ReimbursementsModule {
       }
     } catch (err) {
       window.UI.showToast(`Payment failed: ${err.message}`, 'error');
+    } finally {
+      window.UI.setButtonLoading(submitBtn, false);
+    }
+  }
+
+  openEditModal(reimbursementId) {
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('You do not have permission to edit reimbursement claims.', 'warning');
+      return;
+    }
+
+    const reim = (window.store.data.reimbursements || []).find(r => r.id === reimbursementId);
+    if (!reim) {
+      window.UI.showToast('Reimbursement claim not found: ' + reimbursementId, 'error');
+      return;
+    }
+
+    if (window.app && window.app.populateSelectDropdowns) {
+      window.app.populateSelectDropdowns();
+    }
+
+    document.getElementById('edit-reim-id').value = reim.id;
+    const displayEl = document.getElementById('edit-reim-id-display');
+    if (displayEl) displayEl.textContent = reim.id;
+    const memberEl = document.getElementById('edit-reim-member-display');
+    if (memberEl) memberEl.textContent = reim.memberName || '-';
+
+    document.getElementById('edit-reim-amount').value = reim.amount;
+    document.getElementById('edit-reim-category').value = reim.category || '';
+    document.getElementById('edit-reim-description').value = reim.description || '';
+    document.getElementById('edit-reim-notes').value = reim.notes || '';
+
+    window.UI.openModal('modal-edit-reimbursement');
+  }
+
+  async handleEditSubmit(event) {
+    event.preventDefault();
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Officer can edit claims.', 'error');
+      return;
+    }
+
+    const form = event.target;
+    const reimbursementId = form.reimbursementId.value;
+    const amountVal = parseFloat(form.amount.value);
+    if (isNaN(amountVal) || amountVal <= 0 || !Number.isFinite(amountVal) || amountVal > 100000000) {
+      window.UI.showToast('Please enter a valid positive claim amount (Max ৳100,000,000).', 'warning');
+      return;
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('.btn-primary');
+    if (window.UI.setButtonLoading(submitBtn, true, 'Saving Changes...') === false) {
+      return;
+    }
+
+    const payload = {
+      reimbursementId: reimbursementId,
+      amount: amountVal,
+      category: form.category.value,
+      description: form.description.value.trim(),
+      notes: form.notes ? form.notes.value.trim() : ''
+    };
+
+    try {
+      await window.api.request('updateReimbursement', payload);
+      window.UI.closeModal('modal-edit-reimbursement');
+      window.UI.showToast(`Reimbursement ${reimbursementId} updated successfully!`, 'success');
+      this.render();
+      window.expensesModule?.render();
+      window.transactionsModule?.render();
+      window.dashboardModule?.render();
+      if (window.app && window.app.populateSelectDropdowns) {
+        window.app.populateSelectDropdowns();
+      }
+    } catch (err) {
+      window.UI.showToast(`Failed to update reimbursement: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }

@@ -32,6 +32,8 @@ class AdvancesModule {
         </tr>
       `;
     } else {
+      const canEdit = window.auth && window.auth.canEditFinance();
+
       container.innerHTML = list.map(adv => {
         const isSettled = adv.status === 'Settled';
         return `
@@ -44,13 +46,20 @@ class AdvancesModule {
             <td style="font-weight:700; color:var(--navy); font-family:var(--font-mono);">${window.UI.formatMoney(adv.advanceAmount)}</td>
             <td>${window.UI.getStatusBadge(adv.status)}</td>
             <td class="actions-cell">
-              ${!isSettled ? `
-                <button class="btn btn-primary btn-sm" onclick="window.advancesModule.initSettleModal('${window.escapeHTML(adv.id)}')">
-                  ⚖️ Settle Advance
-                </button>
-              ` : `
-                <span class="badge badge-paid">Reconciled</span>
-              `}
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                ${!isSettled ? `
+                  <button class="btn btn-primary btn-sm" onclick="window.advancesModule.initSettleModal('${window.escapeHTML(adv.id)}')">
+                    ⚖️ Settle Advance
+                  </button>
+                ` : `
+                  <span class="badge badge-paid">Reconciled</span>
+                `}
+                ${canEdit && !isSettled ? `
+                  <button class="btn btn-outline btn-sm" onclick="window.advancesModule.openEditModal('${window.escapeHTML(adv.id)}')">
+                    ✏️ Edit
+                  </button>
+                ` : ''}
+              </div>
             </td>
           </tr>
         `;
@@ -221,6 +230,116 @@ class AdvancesModule {
       }
     } catch (err) {
       window.UI.showToast(`Failed to issue advance: ${err.message}`, 'error');
+    } finally {
+      window.UI.setButtonLoading(submitBtn, false);
+    }
+  }
+
+  openEditModal(advanceId) {
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('You do not have permission to edit financial records.', 'warning');
+      return;
+    }
+
+    const adv = (window.store.data.advances || []).find(a => a.id === advanceId);
+    if (!adv) {
+      window.UI.showToast('Advance record not found: ' + advanceId, 'error');
+      return;
+    }
+
+    if (window.app && window.app.populateSelectDropdowns) {
+      window.app.populateSelectDropdowns();
+    }
+
+    document.getElementById('edit-adv-id').value = adv.id;
+    const displayEl = document.getElementById('edit-adv-id-display');
+    if (displayEl) displayEl.textContent = adv.id;
+
+    document.getElementById('edit-adv-member').value = adv.memberId || '';
+    document.getElementById('edit-adv-amount').value = adv.advanceAmount;
+    document.getElementById('edit-adv-activity').value = adv.activityId || '';
+    document.getElementById('edit-adv-purpose').value = adv.purpose || '';
+    document.getElementById('edit-adv-date').value = adv.disbursementDate ? adv.disbursementDate.substring(0, 10) : '';
+    document.getElementById('edit-adv-account').value = adv.accountId || '';
+    document.getElementById('edit-adv-payment-method').value = adv.paymentMethod || 'Cash';
+    document.getElementById('edit-adv-reference').value = adv.paymentReference || '';
+    document.getElementById('edit-adv-notes').value = adv.notes || '';
+
+    window.UI.openModal('modal-edit-advance');
+  }
+
+  async handleEditSubmit(event) {
+    event.preventDefault();
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Officer can edit advances.', 'error');
+      return;
+    }
+
+    const form = event.target;
+    const advanceId = form.advanceId.value;
+    const memberId = form.memberId ? form.memberId.value : '';
+    const activityId = form.activityId ? form.activityId.value : '';
+    const accountId = form.accountId ? form.accountId.value : '';
+    const advanceAmount = parseFloat(form.advanceAmount ? form.advanceAmount.value : 0);
+
+    if (!memberId) {
+      window.UI.showToast('Please select a recipient member.', 'warning');
+      return;
+    }
+    if (!activityId) {
+      window.UI.showToast('Please select a linked activity.', 'warning');
+      return;
+    }
+    if (!accountId) {
+      window.UI.showToast('Please select an account to disburse advance from.', 'warning');
+      return;
+    }
+    if (isNaN(advanceAmount) || advanceAmount <= 0 || !Number.isFinite(advanceAmount) || advanceAmount > 100000000) {
+      window.UI.showToast('Please enter a valid positive advance amount (Max ৳100,000,000).', 'warning');
+      return;
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('.btn-navy');
+    if (window.UI.setButtonLoading(submitBtn, true, 'Saving Changes...') === false) {
+      return;
+    }
+
+    const member = (window.store.data.members || []).find(m => m.id === memberId) ||
+                   (window.store.data.users || []).find(u => u.id === memberId);
+    const memberName = member ? member.name : 'Member';
+
+    const activity = (window.store.data.activities || []).find(a => a.id === activityId) ||
+                     (window.store.data.projects || []).find(p => p.id === activityId);
+
+    const account = (window.store.data.accounts || []).find(a => a.id === accountId);
+
+    const payload = {
+      advanceId: advanceId,
+      memberId: memberId,
+      memberName: memberName,
+      activityId: activityId,
+      activityName: activity ? activity.name : '',
+      purpose: form.purpose ? form.purpose.value.trim() : '',
+      advanceAmount: advanceAmount,
+      disbursementDate: form.disbursementDate.value,
+      paymentMethod: form.paymentMethod.value,
+      accountId: accountId,
+      accountName: account ? account.name : '',
+      paymentReference: form.paymentReference ? form.paymentReference.value.trim() : '',
+      notes: form.notes ? form.notes.value.trim() : ''
+    };
+
+    try {
+      await window.api.request('updateAdvance', payload);
+      window.UI.closeModal('modal-edit-advance');
+      window.UI.showToast(`Advance ${advanceId} updated successfully!`, 'success');
+      this.render();
+      window.dashboardModule?.render();
+      if (window.app && window.app.populateSelectDropdowns) {
+        window.app.populateSelectDropdowns();
+      }
+    } catch (err) {
+      window.UI.showToast(`Failed to update advance: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }

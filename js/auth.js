@@ -182,6 +182,13 @@ class AuthManager {
     return allowedRoles.includes(user.role);
   }
 
+  canEditFinance() {
+    const user = this.getCurrentUser();
+    if (!user || !user.role) return false;
+    // Admin, Finance Manager, and Finance Officer can edit finance records
+    return ['Admin', 'Finance Manager', 'Finance Officer'].includes(user.role);
+  }
+
   checkAuthGate() {
     const loginWrapper = document.getElementById('login-screen-wrapper');
     const appContainer = document.querySelector('.app-container');

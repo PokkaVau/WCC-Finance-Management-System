@@ -95,10 +95,15 @@ class ActivitiesModule {
             </div>
           </div>
 
-          <div class="card-footer" style="display:flex; gap:8px; justify-content:space-between;">
+          <div class="card-footer" style="display:flex; gap:8px; justify-content:space-between; flex-wrap:wrap;">
             <button class="btn btn-outline btn-sm" style="flex:1;" onclick="window.activitiesModule.viewStatement('${window.escapeHTML(act.id)}')">
               📄 View Statement
             </button>
+            ${window.auth && window.auth.canEditFinance() ? `
+              <button class="btn btn-outline btn-sm" onclick="window.activitiesModule.openEditModal('${window.escapeHTML(act.id)}')" title="Edit Activity">
+                ✏️ Edit
+              </button>
+            ` : ''}
             ${!isCompleted ? `
               <button class="btn btn-subtle btn-sm" onclick="window.activitiesModule.initCloseActivityModal('${window.escapeHTML(act.id)}')" title="Close Activity">
                 🔒 Close
@@ -444,6 +449,93 @@ class ActivitiesModule {
       }
     } catch (err) {
       window.UI.showToast(`Failed to create activity: ${err.message}`, 'error');
+    } finally {
+      window.UI.setButtonLoading(submitBtn, false);
+    }
+  }
+
+  openEditModal(activityId) {
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('You do not have permission to edit financial activities.', 'warning');
+      return;
+    }
+
+    const act = (window.store.data.activities || []).find(a => a.id === activityId);
+    if (!act) {
+      window.UI.showToast('Activity record not found: ' + activityId, 'error');
+      return;
+    }
+
+    document.getElementById('edit-act-id').value = act.id;
+    const displayEl = document.getElementById('edit-act-id-display');
+    if (displayEl) displayEl.textContent = act.id;
+
+    document.getElementById('edit-act-name').value = act.name || '';
+    document.getElementById('edit-act-type').value = act.type || 'Event';
+    document.getElementById('edit-act-budget').value = act.budget || 0;
+    document.getElementById('edit-act-start-date').value = act.startDate ? act.startDate.substring(0, 10) : '';
+    document.getElementById('edit-act-end-date').value = act.endDate ? act.endDate.substring(0, 10) : '';
+    document.getElementById('edit-act-location').value = act.location || '';
+    document.getElementById('edit-act-lead').value = act.responsiblePerson || '';
+    document.getElementById('edit-act-description').value = act.description || '';
+    document.getElementById('edit-act-notes').value = act.notes || '';
+
+    window.UI.openModal('modal-edit-activity');
+  }
+
+  async handleEditSubmit(event) {
+    event.preventDefault();
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Officer can edit activities.', 'error');
+      return;
+    }
+
+    const form = event.target;
+    const activityId = form.activityId.value;
+    const name = form.name.value.trim();
+    const startDate = form.startDate.value;
+    const endDate = form.endDate.value;
+
+    if (!name) {
+      window.UI.showToast('Activity name is required.', 'warning');
+      return;
+    }
+
+    const budgetVal = parseFloat(form.budget ? form.budget.value : 0) || 0;
+    if (isNaN(budgetVal) || budgetVal < 0 || !Number.isFinite(budgetVal) || budgetVal > 1000000000) {
+      window.UI.showToast('Please enter a valid budget amount (Max ৳1,000,000,000).', 'warning');
+      return;
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('.btn-primary');
+    if (window.UI.setButtonLoading(submitBtn, true, 'Saving Changes...') === false) {
+      return;
+    }
+
+    const payload = {
+      activityId: activityId,
+      name: name,
+      type: form.type.value,
+      startDate: startDate,
+      endDate: endDate,
+      location: form.location ? form.location.value.trim() : 'Dhaka',
+      description: form.description ? form.description.value.trim() : '',
+      budget: budgetVal,
+      responsiblePerson: form.responsiblePerson ? form.responsiblePerson.value.trim() : '',
+      notes: form.notes ? form.notes.value.trim() : ''
+    };
+
+    try {
+      await window.api.request('updateActivity', payload);
+      window.UI.closeModal('modal-edit-activity');
+      window.UI.showToast(`Activity "${payload.name}" updated successfully!`, 'success');
+      this.render();
+      window.dashboardModule?.render();
+      if (window.app && window.app.populateSelectDropdowns) {
+        window.app.populateSelectDropdowns();
+      }
+    } catch (err) {
+      window.UI.showToast(`Failed to update activity: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }

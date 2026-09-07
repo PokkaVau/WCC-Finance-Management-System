@@ -45,6 +45,8 @@ class ExpensesModule {
       return;
     }
 
+    const canEdit = window.auth && window.auth.canEditFinance();
+
     container.innerHTML = list.map(e => `
       <tr>
         <td><span class="code-pill">${window.escapeHTML(e.id)}</span></td>
@@ -67,6 +69,13 @@ class ExpensesModule {
           ${window.UI.formatMoney(e.amount)}
         </td>
         <td>${window.UI.getStatusBadge(e.status)}</td>
+        <td class="actions-cell">
+          ${canEdit ? `
+            <button type="button" class="btn btn-outline btn-xs" onclick="window.expensesModule.openEditModal('${window.escapeHTML(e.id)}')" title="Edit Expense">
+              ✏️ Edit
+            </button>
+          ` : '-'}
+        </td>
       </tr>
     `).join('');
   }
@@ -169,6 +178,143 @@ class ExpensesModule {
       }
     } catch (err) {
       window.UI.showToast(`Failed to record expense: ${err.message}`, 'error');
+    } finally {
+      window.UI.setButtonLoading(submitBtn, false);
+    }
+  }
+
+  toggleEditPersonalExpense(isPersonal) {
+    const memberPaidGroup = document.getElementById('edit-group-paid-by-member');
+    const accountGroup = document.getElementById('edit-group-expense-account');
+    if (memberPaidGroup) memberPaidGroup.style.display = isPersonal ? 'block' : 'none';
+    if (accountGroup) accountGroup.style.display = isPersonal ? 'none' : 'block';
+  }
+
+  openEditModal(expenseId) {
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('You do not have permission to edit financial records.', 'warning');
+      return;
+    }
+
+    const exp = (window.store.data.expenses || []).find(e => e.id === expenseId);
+    if (!exp) {
+      window.UI.showToast('Expense record not found: ' + expenseId, 'error');
+      return;
+    }
+
+    if (window.app && window.app.populateSelectDropdowns) {
+      window.app.populateSelectDropdowns();
+    }
+
+    document.getElementById('edit-expense-id').value = exp.id;
+    const displayEl = document.getElementById('edit-expense-id-display');
+    if (displayEl) displayEl.textContent = exp.id;
+    document.getElementById('edit-expense-date').value = exp.date ? exp.date.substring(0, 10) : '';
+    document.getElementById('edit-expense-amount').value = exp.amount;
+    document.getElementById('edit-expense-activity').value = exp.activityId || '';
+    document.getElementById('edit-expense-category').value = exp.category || '';
+    document.getElementById('edit-expense-payment-method').value = exp.paymentMethod || 'Cash';
+    
+    const isPersonal = !!exp.isMemberPersonalExpense;
+    const personalChk = document.getElementById('edit-chk-is-personal-expense');
+    if (personalChk) personalChk.checked = isPersonal;
+    
+    const paidByMemberInput = document.getElementById('edit-input-paid-by-member');
+    if (paidByMemberInput) paidByMemberInput.value = isPersonal ? (exp.paidBy || '') : '';
+
+    const accountSelect = document.getElementById('edit-expense-account');
+    if (accountSelect) accountSelect.value = exp.accountId || '';
+
+    const vendorInput = document.getElementById('edit-expense-vendor');
+    if (vendorInput) vendorInput.value = exp.vendorOrMember || '';
+
+    const descInput = document.getElementById('edit-expense-description');
+    if (descInput) descInput.value = exp.description || '';
+
+    const refInput = document.getElementById('edit-expense-reference');
+    if (refInput) refInput.value = exp.referenceNumber || '';
+
+    const remarksInput = document.getElementById('edit-expense-remarks');
+    if (remarksInput) remarksInput.value = exp.remarks || '';
+
+    this.toggleEditPersonalExpense(isPersonal);
+    window.UI.openModal('modal-edit-expense');
+  }
+
+  async handleEditSubmit(event) {
+    event.preventDefault();
+    if (!window.auth || !window.auth.canEditFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Officer can edit expenses.', 'error');
+      return;
+    }
+
+    const form = event.target;
+    const expenseId = form.expenseId.value;
+    const activityId = form.activityId.value;
+    const isPersonal = form.isMemberPersonalExpense ? form.isMemberPersonalExpense.checked : false;
+    const paidByMemberInput = form.paidByMember;
+    const paidByMemberName = paidByMemberInput ? paidByMemberInput.value.trim() : '';
+
+    const amountVal = parseFloat(form.amount.value);
+    if (isNaN(amountVal) || amountVal <= 0 || !Number.isFinite(amountVal) || amountVal > 100000000) {
+      window.UI.showToast('Please enter a valid positive expense amount (Max ৳100,000,000).', 'warning');
+      return;
+    }
+
+    if (!activityId) {
+      window.UI.showToast('Please select a linked activity or project.', 'warning');
+      return;
+    }
+    if (isPersonal && !paidByMemberName) {
+      window.UI.showToast('Please enter the name of the person who paid personal money.', 'warning');
+      return;
+    }
+    const accountId = form.accountId ? form.accountId.value : '';
+    if (!isPersonal && !accountId) {
+      window.UI.showToast('Please select an account/vault to deduct payment from.', 'warning');
+      return;
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('.btn-primary');
+    if (window.UI.setButtonLoading(submitBtn, true, 'Saving Changes...') === false) {
+      return;
+    }
+
+    const activity = (window.store.data.activities || []).find(a => a.id === activityId) ||
+                     (window.store.data.projects || []).find(p => p.id === activityId);
+    const account = (window.store.data.accounts || []).find(a => a.id === accountId);
+
+    const payload = {
+      expenseId: expenseId,
+      date: form.date.value,
+      activityId: activityId,
+      activityName: activity ? activity.name : 'General Fund',
+      category: form.category.value,
+      description: form.description.value.trim(),
+      amount: amountVal,
+      paymentMethod: isPersonal ? `Personal Payment (${paidByMemberName})` : form.paymentMethod.value,
+      accountId: isPersonal ? null : accountId,
+      accountName: isPersonal ? 'Pending Reimbursement' : (account ? account.name : ''),
+      paidBy: isPersonal ? paidByMemberName : 'WCC Direct',
+      vendorOrMember: form.vendorOrMember.value.trim() || (isPersonal ? paidByMemberName : 'General Supplier'),
+      referenceNumber: form.referenceNumber.value.trim(),
+      remarks: form.remarks.value.trim(),
+      isMemberPersonalExpense: isPersonal
+    };
+
+    try {
+      await window.api.request('updateExpense', payload);
+      window.UI.closeModal('modal-edit-expense');
+      window.UI.showToast(`Expense ${expenseId} updated successfully!`, 'success');
+      this.render();
+      window.dashboardModule?.render();
+      window.transactionsModule?.render();
+      window.reimbursementsModule?.render();
+      if (window.app && window.app.populateSelectDropdowns) {
+        window.app.populateSelectDropdowns();
+      }
+    } catch (err) {
+      window.UI.showToast(`Failed to update expense: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }
