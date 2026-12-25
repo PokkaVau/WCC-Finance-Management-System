@@ -71,7 +71,7 @@ function gasSettleAdvance(payload, user) {
   var activityName = '';
 
   for (var i = 1; i < advData.length; i++) {
-    if (advData[i][0] === advId) {
+    if (String(advData[i][0] || '').trim() === String(advId).trim()) {
       foundRow = i + 1;
       memberId = advData[i][1];
       memberName = advData[i][2];
@@ -161,7 +161,7 @@ function gasUpdateAdvance(payload, user) {
   var foundRow = -1;
 
   for (var i = 1; i < advData.length; i++) {
-    if (advData[i][0] === advanceId) {
+    if (String(advData[i][0] || '').trim() === String(advanceId).trim()) {
       foundRow = i + 1;
       break;
     }
@@ -169,18 +169,20 @@ function gasUpdateAdvance(payload, user) {
 
   if (foundRow === -1) throw new Error('Advance record not found with ID: ' + advanceId);
 
-  advSheet.getRange(foundRow, 2).setValue(payload.memberId);
-  advSheet.getRange(foundRow, 3).setValue(payload.memberName);
-  advSheet.getRange(foundRow, 4).setValue(payload.activityId);
-  advSheet.getRange(foundRow, 5).setValue(payload.activityName);
-  advSheet.getRange(foundRow, 6).setValue(payload.purpose);
-  advSheet.getRange(foundRow, 7).setValue(advAmount);
-  advSheet.getRange(foundRow, 8).setValue(payload.disbursementDate);
-  advSheet.getRange(foundRow, 9).setValue(payload.paymentMethod);
-  advSheet.getRange(foundRow, 10).setValue(payload.accountId || '');
-  advSheet.getRange(foundRow, 11).setValue(payload.accountName || '');
-  if (payload.paymentReference !== undefined) advSheet.getRange(foundRow, 12).setValue(payload.paymentReference);
-  if (payload.notes !== undefined) advSheet.getRange(foundRow, 19).setValue(payload.notes);
+  var ar = advData[foundRow - 1].slice();
+  ar[1] = payload.memberId;
+  ar[2] = payload.memberName;
+  ar[3] = payload.activityId;
+  ar[4] = payload.activityName;
+  ar[5] = payload.purpose;
+  ar[6] = advAmount;
+  ar[7] = payload.disbursementDate;
+  ar[8] = payload.paymentMethod;
+  ar[9] = payload.accountId || '';
+  ar[10] = payload.accountName || '';
+  if (payload.paymentReference !== undefined) ar[11] = payload.paymentReference;
+  if (payload.notes !== undefined) ar[18] = payload.notes;
+  advSheet.getRange(foundRow, 1, 1, ar.length).setValues([ar]);
 
   gasLogAudit(user, 'Update Advance', 'Advances', advanceId, 'Updated advance for ' + payload.memberName + ': ৳' + advAmount);
 

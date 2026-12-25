@@ -91,7 +91,7 @@ function gasUpdateIncome(payload, user) {
   var foundRow = -1;
 
   for (var i = 1; i < incData.length; i++) {
-    if (incData[i][0] === incomeId) {
+    if (String(incData[i][0] || '').trim() === String(incomeId).trim()) {
       foundRow = i + 1;
       break;
     }

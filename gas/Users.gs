@@ -47,7 +47,7 @@ function gasUpdateUser(payload, user) {
   var foundRow = -1;
 
   for (var i = 1; i < data.length; i++) {
-    if (data[i][0] === userId) {
+    if (String(data[i][0] || '').trim() === String(userId).trim()) {
       foundRow = i + 1;
       break;
     }

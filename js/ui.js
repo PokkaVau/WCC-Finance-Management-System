@@ -222,10 +222,19 @@ class UIEngine {
   formatDate(dateStr) {
     if (!dateStr) return '-';
     try {
-      const d = new Date(dateStr);
+      const s = String(dateStr).trim();
+      let d;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        // Parse YYYY-MM-DD as local calendar date to prevent timezone day shifts
+        const [y, m, day] = s.split('-').map(Number);
+        d = new Date(y, m - 1, day);
+      } else {
+        d = new Date(s);
+      }
+      if (isNaN(d.getTime())) return s;
       return d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
     } catch (e) {
-      return dateStr;
+      return String(dateStr);
     }
   }
 

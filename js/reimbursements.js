@@ -106,10 +106,12 @@ class ReimbursementsModule {
       return;
     }
 
+    const account = (window.store.data.accounts || []).find(a => a.id === form.accountId.value);
     const payload = {
       reimbursementId: form.reimbursementId.value,
       paymentMethod: form.paymentMethod.value,
       paymentAccountId: form.accountId.value,
+      paymentAccountName: account ? account.name : '',
       paymentDate: form.paymentDate.value,
       paymentReference: form.paymentReference.value
     };

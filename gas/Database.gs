@@ -118,10 +118,10 @@ function deleteMatchingRows(sheetName, predicateFn) {
  * Match a transaction row safely without ever matching empty reference numbers.
  */
 function matchesTransactionRow(txnRow, type, record) {
-  var txnId = String(txnRow[0] || '');
-  var recId = String(record.id || '');
+  var txnId = String(txnRow[0] || '').trim();
+  var recId = String(record.id || '').trim();
   if (recId && txnId === recId) return true;
-  if (String(txnRow[2] || '') !== type) return false;
+  if (String(txnRow[2] || '').trim() !== type) return false;
 
   var txnDate = normalizeSheetDate(txnRow[1]);
   var recDate = normalizeSheetDate(record.date);
@@ -146,16 +146,205 @@ function matchesTransactionRow(txnRow, type, record) {
   return false;
 }
 
+function getSheetTimeZone() {
+  try {
+    return getSpreadsheet().getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'Asia/Dhaka';
+  } catch (e) {
+    return Session.getScriptTimeZone() || 'Asia/Dhaka';
+  }
+}
+
 function normalizeSheetDate(val) {
   if (!val) return '';
   if (val instanceof Date) {
-    return Utilities.formatDate(val, Session.getScriptTimeZone() || 'UTC', 'yyyy-MM-dd');
+    return Utilities.formatDate(val, getSheetTimeZone(), 'yyyy-MM-dd');
   }
-  return String(val).substring(0, 10);
+  var s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.substring(0, 10);
+  return s;
+}
+
+function normalizeSheetTimestamp(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, getSheetTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  }
+  return String(val).trim();
+}
+
+function roundMoney(val) {
+  return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 }
 
 /**
- * Read Entire Sheet Data as Array of Objects (CamelCase and Type Normalized)
+ * Recompute and persist derived balances in Accounts, Activities, and Members sheets
+ * directly from authoritative ledger rows (prevents balance drift permanently).
+ */
+function syncDerivedBalancesOnServer() {
+  var incData = getSheet(GAS_CONFIG.SHEETS.INCOME).getDataRange().getValues();
+  var expData = getSheet(GAS_CONFIG.SHEETS.EXPENSES).getDataRange().getValues();
+  var reimData = getSheet(GAS_CONFIG.SHEETS.REIMBURSEMENTS).getDataRange().getValues();
+  var advData = getSheet(GAS_CONFIG.SHEETS.ADVANCES).getDataRange().getValues();
+  var setData = getSheet(GAS_CONFIG.SHEETS.ADVANCE_SETTLEMENTS).getDataRange().getValues();
+
+  // Map reimbursements by expenseId and id to avoid double-counting personal expenses
+  var reimByExpenseId = {};
+  for (var ri = 1; ri < reimData.length; ri++) {
+    var rExpId = String(reimData[ri][3] || '').trim();
+    if (rExpId) reimByExpenseId[rExpId] = reimData[ri];
+  }
+
+  // 1. Account balances
+  var accSheet = getSheet(GAS_CONFIG.SHEETS.ACCOUNTS);
+  if (accSheet.getLastRow() > 1) {
+    var accData = accSheet.getDataRange().getValues();
+    var accDelta = {};
+    var addDelta = function(accId, amt) {
+      var id = String(accId || '').trim();
+      if (!id) return;
+      accDelta[id] = (accDelta[id] || 0) + Number(amt || 0);
+    };
+
+    for (var i = 1; i < incData.length; i++) {
+      addDelta(incData[i][8], Number(incData[i][6] || 0));
+    }
+    for (var e = 1; e < expData.length; e++) {
+      var expId = String(expData[e][0] || '').trim();
+      var isPersonal = expData[e][15] === true || String(expData[e][15]).toUpperCase() === 'TRUE';
+      var expStatus = String(expData[e][14] || '').trim();
+      if (!isPersonal) {
+        addDelta(expData[e][8], -Number(expData[e][6] || 0));
+      } else if (!reimByExpenseId[expId] && expStatus === 'Paid' && expData[e][8]) {
+        addDelta(expData[e][8], -Number(expData[e][6] || 0));
+      }
+    }
+    for (var r = 1; r < reimData.length; r++) {
+      if (String(reimData[r][10] || '').trim() === 'Paid') {
+        addDelta(reimData[r][13], -Number(reimData[r][8] || 0));
+      }
+    }
+    for (var a = 1; a < advData.length; a++) {
+      addDelta(advData[a][9], -Number(advData[a][6] || 0));
+    }
+    for (var s = 1; s < setData.length; s++) {
+      var diff = Number(setData[s][6] || 0) - Number(setData[s][7] || 0);
+      if (diff > 0) {
+        addDelta(setData[s][10], diff);
+      }
+    }
+
+    var newBalances = [];
+    var accChanged = false;
+    for (var ai = 1; ai < accData.length; ai++) {
+      var aId = String(accData[ai][0] || '').trim();
+      var opening = Number(accData[ai][5] || 0);
+      var computed = roundMoney(opening + (accDelta[aId] || 0));
+      var current = roundMoney(accData[ai][6] || 0);
+      if (Math.abs(computed - current) > 0.001) accChanged = true;
+      newBalances.push([computed]);
+    }
+    if (accChanged && newBalances.length > 0) {
+      accSheet.getRange(2, 7, newBalances.length, 1).setValues(newBalances);
+    }
+  }
+
+  // 2. Activity Actual_Expense (Column I -> index 8)
+  var actSheet = getSheet(GAS_CONFIG.SHEETS.ACTIVITIES);
+  if (actSheet.getLastRow() > 1) {
+    var actData = actSheet.getDataRange().getValues();
+    var actExpTotals = {};
+    for (var e2 = 1; e2 < expData.length; e2++) {
+      var exActId = String(expData[e2][2] || '').trim();
+      if (exActId) {
+        actExpTotals[exActId] = (actExpTotals[exActId] || 0) + Number(expData[e2][6] || 0);
+      }
+    }
+    var newActTotals = [];
+    var actChanged = false;
+    for (var k = 1; k < actData.length; k++) {
+      var actKey = String(actData[k][0] || '').trim();
+      var compExp = roundMoney(actExpTotals[actKey] || 0);
+      var curExp = roundMoney(actData[k][8] || 0);
+      if (Math.abs(compExp - curExp) > 0.001) actChanged = true;
+      newActTotals.push([compExp]);
+    }
+    if (actChanged && newActTotals.length > 0) {
+      actSheet.getRange(2, 9, newActTotals.length, 1).setValues(newActTotals);
+    }
+  }
+
+  // 3. Member derived metrics (Cols J..M -> indices 9..12)
+  var mbrSheet = getSheet(GAS_CONFIG.SHEETS.MEMBERS);
+  if (mbrSheet.getLastRow() > 1) {
+    var mbrData = mbrSheet.getDataRange().getValues();
+    var mbrNameToId = {};
+    var mbrStats = {};
+    for (var mi = 1; mi < mbrData.length; mi++) {
+      var mId = String(mbrData[mi][0] || '').trim();
+      var mName = String(mbrData[mi][1] || '').trim().toLowerCase();
+      if (mId) {
+        mbrStats[mId] = { personal: 0, reimbursed: 0, outstanding: 0, activeAdvances: 0 };
+        if (mName) mbrNameToId[mName] = mId;
+      }
+    }
+    var resolveMbr = function(id, name) {
+      var tid = String(id || '').trim();
+      if (tid && mbrStats[tid]) return mbrStats[tid];
+      var tname = String(name || '').trim().toLowerCase();
+      if (tname && mbrNameToId[tname]) return mbrStats[mbrNameToId[tname]];
+      return null;
+    };
+
+    for (var e3 = 1; e3 < expData.length; e3++) {
+      var isP = expData[e3][15] === true || String(expData[e3][15]).toUpperCase() === 'TRUE';
+      if (isP) {
+        var rMatch = reimByExpenseId[String(expData[e3][0] || '').trim()];
+        var ms = resolveMbr(rMatch ? rMatch[1] : '', expData[e3][10]);
+        if (ms) ms.personal += Number(expData[e3][6] || 0);
+      }
+    }
+    for (var r2 = 1; r2 < reimData.length; r2++) {
+      var ms2 = resolveMbr(reimData[r2][1], reimData[r2][2]);
+      if (!ms2) continue;
+      var st = String(reimData[r2][10] || '').trim();
+      var amt = Number(reimData[r2][8] || 0);
+      if (st === 'Paid') ms2.reimbursed += amt;
+      else if (st !== 'Rejected') ms2.outstanding += amt;
+    }
+    for (var a2 = 1; a2 < advData.length; a2++) {
+      var ast = String(advData[a2][12] || '').trim();
+      if (ast !== 'Settled' && ast !== 'Closed') {
+        var ms3 = resolveMbr(advData[a2][1], advData[a2][2]);
+        if (ms3) ms3.activeAdvances += Number(advData[a2][6] || 0);
+      }
+    }
+
+    var newMbrCols = [];
+    var mbrChanged = false;
+    for (var mj = 1; mj < mbrData.length; mj++) {
+      var mid = String(mbrData[mj][0] || '').trim();
+      var stObj = mbrStats[mid] || { personal: 0, reimbursed: 0, outstanding: 0, activeAdvances: 0 };
+      var rowVals = [
+        roundMoney(stObj.personal),
+        roundMoney(stObj.reimbursed),
+        roundMoney(stObj.outstanding),
+        roundMoney(stObj.activeAdvances)
+      ];
+      for (var c = 0; c < 4; c++) {
+        if (Math.abs(rowVals[c] - roundMoney(mbrData[mj][9 + c] || 0)) > 0.001) {
+          mbrChanged = true;
+        }
+      }
+      newMbrCols.push(rowVals);
+    }
+    if (mbrChanged && newMbrCols.length > 0) {
+      mbrSheet.getRange(2, 10, newMbrCols.length, 4).setValues(newMbrCols);
+    }
+  }
+}
+
+/**
+ * Read Entire Sheet Data as Array of Objects (Primary Key protected + Foreign Keys mapped)
  */
 function readSheetData(sheetName) {
   var sheet = getSheet(sheetName);
@@ -165,27 +354,28 @@ function readSheetData(sheetName) {
   var headers = data[0];
   var rows = [];
 
+  // Map every column header to its distinct camelCase key (NEVER overwrite primary key 'id'!)
   var headerMap = {
-    // IDs
-    'Vendor_ID': 'id',
-    'Expense_ID': 'id',
-    'Income_ID': 'id',
+    // IDs (foreign & entity keys — column 0 always sets rowObj.id)
+    'Vendor_ID': 'vendorId',
+    'Expense_ID': 'expenseId',
+    'Income_ID': 'incomeId',
     'Activity_ID': 'activityId',
-    'Project_ID': 'id',
-    'Program_ID': 'id',
-    'Meeting_ID': 'id',
-    'Account_ID': 'id',
-    'Member_ID': 'id',
-    'Category_ID': 'id',
-    'Reimbursement_ID': 'id',
-    'Advance_ID': 'id',
-    'Settlement_ID': 'id',
-    'Transaction_ID': 'id',
-    'Attachment_ID': 'id',
-    'User_ID': 'id',
-    'Approval_ID': 'id',
-    'Log_ID': 'id',
-    'Budget_ID': 'id',
+    'Project_ID': 'projectId',
+    'Program_ID': 'programId',
+    'Meeting_ID': 'meetingId',
+    'Account_ID': 'accountId',
+    'Member_ID': 'memberId',
+    'Category_ID': 'categoryId',
+    'Reimbursement_ID': 'reimbursementId',
+    'Advance_ID': 'advanceId',
+    'Settlement_ID': 'settlementId',
+    'Transaction_ID': 'transactionId',
+    'Attachment_ID': 'attachmentId',
+    'User_ID': 'userId',
+    'Approval_ID': 'approvalId',
+    'Log_ID': 'logId',
+    'Budget_ID': 'budgetId',
 
     // Fields
     'Name': 'name',
@@ -291,31 +481,58 @@ function readSheetData(sheetName) {
     'actualExpenseSubmitted', 'settlementBalance', 'variance', 'allocatedBudget', 'spentAmount'
   ];
 
+  var dateFields = [
+    'date', 'startDate', 'endDate', 'requestDate', 'paymentDate',
+    'disbursementDate', 'settlementDate', 'uploadDate'
+  ];
+
+  var timestampFields = ['timestamp', 'createdDate', 'lastUpdated'];
+
+  var idFields = [
+    'vendorId', 'expenseId', 'incomeId', 'activityId', 'projectId', 'programId',
+    'meetingId', 'accountId', 'memberId', 'categoryId', 'reimbursementId',
+    'advanceId', 'settlementId', 'transactionId', 'attachmentId', 'userId',
+    'approvalId', 'logId', 'budgetId', 'paymentAccountId', 'refundAccountId',
+    'settledFromAdvanceId', 'recordId'
+  ];
+
   for (var i = 1; i < data.length; i++) {
     var rowObj = {};
     var hasContent = false;
 
     for (var j = 0; j < headers.length; j++) {
-      var headerKey = headers[j].toString().trim();
+      var headerKey = String(headers[j] || '').trim();
       var val = data[i][j];
 
       if (val !== '' && val !== null && val !== undefined) {
         hasContent = true;
       }
 
-      // Preserve raw key
-      rowObj[headerKey] = val;
+      // Preserve raw key (with safe date formatting if Date object)
+      var rawVal = (val instanceof Date) ? normalizeSheetDate(val) : val;
+      rowObj[headerKey] = rawVal;
 
       // Map to camelCase normalized key
       var camelKey = headerMap[headerKey] || headerKey;
-      
+
       // Type casting
       if (numericFields.indexOf(camelKey) !== -1) {
         rowObj[camelKey] = Number(val || 0);
       } else if (camelKey === 'isMemberPersonalExpense') {
         rowObj[camelKey] = (val === true || String(val).toUpperCase() === 'TRUE');
+      } else if (dateFields.indexOf(camelKey) !== -1) {
+        rowObj[camelKey] = normalizeSheetDate(val);
+      } else if (timestampFields.indexOf(camelKey) !== -1) {
+        rowObj[camelKey] = normalizeSheetTimestamp(val);
+      } else if (idFields.indexOf(camelKey) !== -1) {
+        rowObj[camelKey] = val !== null && val !== undefined ? String(val).trim() : '';
       } else {
         rowObj[camelKey] = val;
+      }
+
+      // Column 0 is ALWAYS the authoritative primary key 'id' (never overwritten by later FK columns)
+      if (j === 0) {
+        rowObj.id = val !== null && val !== undefined ? String(val).trim() : '';
       }
     }
 
@@ -326,9 +543,9 @@ function readSheetData(sheetName) {
         delete rowObj['Password'];
         delete rowObj['newPassword'];
       }
-      // Ensure standard id property exists
+      // Fallback ID only if col 0 was genuinely empty
       if (!rowObj.id) {
-        rowObj.id = rowObj[headers[0]] || ('ROW-' + i);
+        rowObj.id = 'ROW-' + i;
       }
       rows.push(rowObj);
     }

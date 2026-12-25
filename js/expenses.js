@@ -333,6 +333,16 @@ class ExpensesModule {
                      (window.store.data.projects || []).find(p => p.id === activityId);
     const account = (window.store.data.accounts || []).find(a => a.id === accountId);
 
+    // Match existing member if personal payment
+    let memberId = '';
+    if (isPersonal && paidByMemberName && window.store.data.members) {
+      const matchedMember = window.store.data.members.find(m =>
+        (m.name && m.name.toLowerCase() === paidByMemberName.toLowerCase()) ||
+        (m.id && m.id.toLowerCase() === paidByMemberName.toLowerCase())
+      );
+      if (matchedMember) memberId = matchedMember.id;
+    }
+
     const payload = {
       expenseId: expenseId,
       date: form.date.value,
@@ -345,6 +355,7 @@ class ExpensesModule {
       accountId: isPersonal ? null : accountId,
       accountName: isPersonal ? 'Pending Reimbursement' : (account ? account.name : ''),
       paidBy: isPersonal ? paidByMemberName : 'WCC Direct',
+      memberId: isPersonal ? (memberId || '') : '',
       vendorOrMember: form.vendorOrMember.value.trim() || (isPersonal ? paidByMemberName : 'General Supplier'),
       referenceNumber: form.referenceNumber.value.trim(),
       remarks: form.remarks.value.trim(),

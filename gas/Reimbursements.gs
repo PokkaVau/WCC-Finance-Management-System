@@ -13,10 +13,10 @@ function gasDisburseReimbursement(payload, user) {
   var expenseId = '';
 
   for (var i = 1; i < data.length; i++) {
-    if (data[i][0] === reimId) {
+    if (String(data[i][0] || '').trim() === String(reimId).trim()) {
       foundRow = i + 1;
       memberName = data[i][2];
-      expenseId = data[i][3];
+      expenseId = String(data[i][3] || '').trim();
       amount = data[i][8];
       break;
     }
@@ -26,21 +26,49 @@ function gasDisburseReimbursement(payload, user) {
 
   var now = payload.paymentDate || new Date().toISOString().substring(0, 10);
 
-  // Update Reimbursement row: Status (Col 11), Payment Date (Col 12), Payment Method (Col 13), Account ID (Col 14), Reference (Col 15)
-  sheet.getRange(foundRow, 11).setValue('Paid');
-  sheet.getRange(foundRow, 12).setValue(now);
-  sheet.getRange(foundRow, 13).setValue(payload.paymentMethod);
-  sheet.getRange(foundRow, 14).setValue(payload.paymentAccountId || '');
-  sheet.getRange(foundRow, 15).setValue(payload.paymentReference || '');
+  // Batch-update Reimbursement row
+  var rr = data[foundRow - 1].slice();
+  rr[10] = 'Paid';
+  rr[11] = now;
+  rr[12] = payload.paymentMethod;
+  rr[13] = payload.paymentAccountId || '';
+  rr[14] = payload.paymentReference || '';
+  sheet.getRange(foundRow, 1, 1, rr.length).setValues([rr]);
 
-  // Also update linked Expense record status to 'Paid'
+  // Also update linked Expense record & matching Transaction row
   if (expenseId) {
     var expSheet = getSheet(GAS_CONFIG.SHEETS.EXPENSES);
     var expData = expSheet.getDataRange().getValues();
     for (var k = 1; k < expData.length; k++) {
-      if (expData[k][0] === expenseId) {
-        expSheet.getRange(k + 1, 15).setValue('Paid');
-        expSheet.getRange(k + 1, 8).setValue(payload.paymentMethod);
+      if (String(expData[k][0] || '').trim() === expenseId) {
+        var er = expData[k].slice();
+        var oldRec = {
+          id: er[0],
+          date: er[1],
+          activityId: er[2],
+          description: er[5],
+          amount: er[6],
+          referenceNumber: er[12]
+        };
+        er[7] = payload.paymentMethod;
+        er[8] = payload.paymentAccountId || er[8] || '';
+        if (payload.paymentAccountName) er[9] = payload.paymentAccountName;
+        er[14] = 'Paid';
+        expSheet.getRange(k + 1, 1, 1, er.length).setValues([er]);
+
+        var txnSheet = getSheet(GAS_CONFIG.SHEETS.TRANSACTIONS);
+        var txnData = txnSheet.getDataRange().getValues();
+        for (var t = 1; t < txnData.length; t++) {
+          if (matchesTransactionRow(txnData[t], 'Expense', oldRec)) {
+            var tr = txnData[t].slice();
+            tr[8] = payload.paymentMethod;
+            tr[9] = payload.paymentAccountId || tr[9] || '';
+            if (payload.paymentAccountName) tr[10] = payload.paymentAccountName;
+            tr[15] = 'Paid';
+            txnSheet.getRange(t + 1, 1, 1, tr.length).setValues([tr]);
+            break;
+          }
+        }
         break;
       }
     }
@@ -78,29 +106,54 @@ function gasUpdateReimbursement(payload, user) {
   var expenseId = '';
 
   for (var i = 1; i < reimData.length; i++) {
-    if (reimData[i][0] === reimId) {
+    if (String(reimData[i][0] || '').trim() === String(reimId).trim()) {
       foundRow = i + 1;
-      expenseId = reimData[i][3];
+      expenseId = String(reimData[i][3] || '').trim();
       break;
     }
   }
 
   if (foundRow === -1) throw new Error('Reimbursement claim not found: ' + reimId);
 
-  reimSheet.getRange(foundRow, 7).setValue(payload.category);
-  reimSheet.getRange(foundRow, 8).setValue(payload.description);
-  reimSheet.getRange(foundRow, 9).setValue(amount);
-  if (payload.notes !== undefined) reimSheet.getRange(foundRow, 17).setValue(payload.notes);
+  var rr = reimData[foundRow - 1].slice();
+  rr[6] = payload.category;
+  rr[7] = payload.description;
+  rr[8] = amount;
+  if (payload.notes !== undefined) rr[16] = payload.notes;
+  reimSheet.getRange(foundRow, 1, 1, rr.length).setValues([rr]);
 
-  // Sync with Expense record if linked
+  // Sync with Expense record & matching Transaction if linked
   if (expenseId) {
     var expSheet = getSheet(GAS_CONFIG.SHEETS.EXPENSES);
     var expData = expSheet.getDataRange().getValues();
     for (var k = 1; k < expData.length; k++) {
-      if (expData[k][0] === expenseId) {
-        expSheet.getRange(k + 1, 5).setValue(payload.category);
-        expSheet.getRange(k + 1, 6).setValue(payload.description);
-        expSheet.getRange(k + 1, 7).setValue(amount);
+      if (String(expData[k][0] || '').trim() === expenseId) {
+        var er = expData[k].slice();
+        var oldRec = {
+          id: er[0],
+          date: er[1],
+          activityId: er[2],
+          description: er[5],
+          amount: er[6],
+          referenceNumber: er[12]
+        };
+        er[4] = payload.category;
+        er[5] = payload.description;
+        er[6] = amount;
+        expSheet.getRange(k + 1, 1, 1, er.length).setValues([er]);
+
+        var txnSheet = getSheet(GAS_CONFIG.SHEETS.TRANSACTIONS);
+        var txnData = txnSheet.getDataRange().getValues();
+        for (var t = 1; t < txnData.length; t++) {
+          if (matchesTransactionRow(txnData[t], 'Expense', oldRec)) {
+            var tr = txnData[t].slice();
+            tr[5] = payload.category;
+            tr[6] = payload.description;
+            tr[7] = amount;
+            txnSheet.getRange(t + 1, 1, 1, tr.length).setValues([tr]);
+            break;
+          }
+        }
         break;
       }
     }

@@ -172,32 +172,56 @@ function handleApiAction(action, payload, user) {
 
     case 'createExpense': {
       var authUser = verifyServerPermission(user);
-      return withScriptLock(function() { return gasCreateExpense(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasCreateExpense(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'updateExpense': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return withScriptLock(function() { return gasUpdateExpense(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasUpdateExpense(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'deleteExpense': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
-      return withScriptLock(function() { return gasDeleteExpense(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasDeleteExpense(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'createIncome': {
       var authUser = verifyServerPermission(user);
-      return withScriptLock(function() { return gasCreateIncome(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasCreateIncome(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'updateIncome': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return withScriptLock(function() { return gasUpdateIncome(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasUpdateIncome(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'deleteIncome': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
-      return withScriptLock(function() { return gasDeleteIncome(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasDeleteIncome(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'createActivity': {
@@ -212,7 +236,11 @@ function handleApiAction(action, payload, user) {
 
     case 'deleteActivity': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
-      return withScriptLock(function() { return gasDeleteActivity(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasDeleteActivity(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'closeActivity': {
@@ -222,27 +250,47 @@ function handleApiAction(action, payload, user) {
 
     case 'createAdvance': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Treasurer']);
-      return withScriptLock(function() { return gasCreateAdvance(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasCreateAdvance(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'updateAdvance': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Treasurer']);
-      return withScriptLock(function() { return gasUpdateAdvance(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasUpdateAdvance(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'settleAdvance': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return withScriptLock(function() { return gasSettleAdvance(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasSettleAdvance(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'updateReimbursement': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return withScriptLock(function() { return gasUpdateReimbursement(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasUpdateReimbursement(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'disburseReimbursement': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return withScriptLock(function() { return gasDisburseReimbursement(payload, authUser); });
+      return withScriptLock(function() {
+        var res = gasDisburseReimbursement(payload, authUser);
+        syncDerivedBalancesOnServer();
+        return res;
+      });
     }
 
     case 'createVendor': {

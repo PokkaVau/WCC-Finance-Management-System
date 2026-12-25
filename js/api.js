@@ -147,13 +147,18 @@ class ApiClient {
 
         // Apply mutation to local reactive state (notify handles single batched saveState)
         const mutatedData = this.applyLocalMutation(action, payload, result.data);
+        window.store.recalculateDerivedBalances();
         window.store.notify(action, mutatedData || result.data);
 
         return mutatedData || result.data;
       } catch (error) {
-        console.warn(`GAS API call '${action}' failed, falling back to local simulation:`, error);
-        window.UI.showToast(`Cloud API notice: ${error.message}. Saved to local session.`, 'warning', 5000);
-        return this.handleMockRequest(action, payload);
+        console.error(`GAS API call '${action}' failed:`, error);
+        const msg = String(error && error.message || error);
+        if (msg.includes('Unsupported server action')) {
+          throw new Error(`Apps Script needs redeployment for '${action}'. Paste the latest gas/*.gs files and deploy a New version in Apps Script.`);
+        }
+        // In Live Mode, never fake-save locally on server error (keeps Google Sheets & UI strictly in sync)
+        throw error;
       }
     })();
 
@@ -240,10 +245,12 @@ class ApiClient {
       if (Array.isArray(cloudData.auditLogs)) storeData.auditLogs = cloudData.auditLogs;
       if (Array.isArray(cloudData.users) && cloudData.users.length > 0) storeData.users = cloudData.users;
 
+      // Recompute derived account/member/activity balances from authoritative synced rows
+      window.store.recalculateDerivedBalances();
       window.store.notify('DATA_SYNCED', storeData);
 
-      // Refresh current view
-      if (window.UI) {
+      // Refresh current view only if not dashboard (subscribe already refreshed dashboard)
+      if (window.UI && window.store.activeView !== 'dashboard') {
         window.UI.navigateTo(window.store.activeView || 'dashboard');
       }
 
@@ -415,17 +422,15 @@ class ApiClient {
         const newAccountId = payload.accountId;
         const newIsPersonal = !!payload.isMemberPersonalExpense;
 
-        // Revert old balance impact
-        if (!oldWasPersonal && oldAccountId && data.accounts) {
-          const oldAcc = data.accounts.find(a => a.id === oldAccountId);
-          if (oldAcc) oldAcc.currentBalance += oldAmount;
-        } else if (oldWasPersonal && data.members) {
-          const member = data.members.find(m => m.name === exp.paidBy);
-          if (member) {
-            member.totalPersonalExpenses = Math.max(0, (member.totalPersonalExpenses || 0) - oldAmount);
-            member.currentOutstanding = Math.max(0, (member.currentOutstanding || 0) - oldAmount);
-          }
-        }
+        // Handle old balance/reimbursement cleanly (final balances recomputed by recalculateDerivedBalances)
+        const txnId = (serverResult && serverResult.transactionId) ? serverResult.transactionId : null;
+        if (txnId && !exp.txnId) exp.txnId = txnId;
+
+        // Preserve paid reimbursement accountId if already paid
+        const existingReim = data.reimbursements?.find(r =>
+          (exp.reimbursementId && r.id === exp.reimbursementId) || r.expenseId === exp.id
+        );
+        const keepPaidReimAccount = newIsPersonal && existingReim && existingReim.approvalStatus === 'Paid';
 
         // Apply new values
         exp.date = payload.date || exp.date;
@@ -435,8 +440,8 @@ class ApiClient {
         exp.description = payload.description;
         exp.amount = newAmount;
         exp.paymentMethod = payload.paymentMethod;
-        exp.accountId = newIsPersonal ? null : newAccountId;
-        exp.accountName = payload.accountName;
+        exp.accountId = keepPaidReimAccount ? (oldAccountId || existingReim.paymentAccountId || null) : (newIsPersonal ? null : newAccountId);
+        exp.accountName = keepPaidReimAccount ? (exp.accountName || '') : payload.accountName;
         exp.paidBy = payload.paidBy;
         exp.vendorOrMember = payload.vendorOrMember;
         exp.referenceNumber = payload.referenceNumber || '';
@@ -446,28 +451,58 @@ class ApiClient {
           exp.status = 'Paid';
         }
 
-        // Apply new balance impact
-        if (!newIsPersonal && newAccountId && data.accounts) {
-          const newAcc = data.accounts.find(a => a.id === newAccountId);
-          if (newAcc) newAcc.currentBalance -= newAmount;
-        } else if (newIsPersonal && data.members) {
-          const member = data.members.find(m => m.name === exp.paidBy);
-          if (member) {
-            member.totalPersonalExpenses = (member.totalPersonalExpenses || 0) + newAmount;
-            member.currentOutstanding = (member.currentOutstanding || 0) + newAmount;
-          }
-        }
-
-        // Sync linked reimbursement if exists
-        if (exp.reimbursementId && data.reimbursements) {
-          const reim = data.reimbursements.find(r => r.id === exp.reimbursementId);
+        // Handle Personal <-> Direct transitions cleanly (no orphaned or missing reimbursements)
+        if (!data.reimbursements) data.reimbursements = [];
+        if (oldWasPersonal && !newIsPersonal) {
+          data.reimbursements = data.reimbursements.filter(r => {
+            const matches = (exp.reimbursementId && r.id === exp.reimbursementId) || r.expenseId === exp.id;
+            return !(matches && r.approvalStatus !== 'Paid');
+          });
+          exp.reimbursementId = null;
+          exp.status = 'Paid';
+        } else if (!oldWasPersonal && newIsPersonal) {
+          const reimId = (serverResult && serverResult.reimbursementId) ? serverResult.reimbursementId : window.store.generateId(CONFIG.ID_PREFIXES.REIMBURSEMENT);
+          exp.reimbursementId = reimId;
+          exp.status = 'Pending Reimbursement';
+          data.reimbursements.unshift({
+            id: reimId,
+            memberId: payload.memberId || '',
+            memberName: payload.paidBy,
+            expenseId: exp.id,
+            activityId: exp.activityId,
+            activityName: exp.activityName,
+            amount: newAmount,
+            category: exp.category,
+            description: exp.description,
+            requestDate: exp.date,
+            approvalStatus: 'Submitted',
+            paymentDate: null,
+            paymentMethod: 'Pending',
+            paymentAccountId: null,
+            paymentReference: '',
+            billUrl: exp.attachmentUrl || '',
+            notes: 'Auto-created when expense switched to Personal Payment'
+          });
+        } else if (newIsPersonal) {
+          const reim = data.reimbursements.find(r =>
+            (exp.reimbursementId && r.id === exp.reimbursementId) || r.expenseId === exp.id
+          );
           if (reim) {
+            if (reim.approvalStatus === 'Paid') {
+              exp.status = 'Paid';
+            } else {
+              exp.status = 'Pending Reimbursement';
+            }
+            if (payload.memberId !== undefined) reim.memberId = payload.memberId || reim.memberId;
+            if (payload.paidBy) reim.memberName = payload.paidBy;
             reim.amount = newAmount;
             reim.category = exp.category;
             reim.description = exp.description;
             reim.activityId = exp.activityId;
             reim.activityName = exp.activityName;
           }
+        } else {
+          exp.status = 'Paid';
         }
 
         // Sync matching transaction safely
@@ -1219,6 +1254,7 @@ class ApiClient {
       } else {
         result = this.applyLocalMutation(action, payload, null);
       }
+      window.store.recalculateDerivedBalances();
       window.store.notify(action, result);
       resolve(result);
     });

@@ -51,7 +51,7 @@ function gasCloseActivity(payload, user) {
   var foundRow = -1;
 
   for (var i = 1; i < data.length; i++) {
-    if (data[i][0] === actId) {
+    if (String(data[i][0] || '').trim() === String(actId).trim()) {
       foundRow = i + 1;
       break;
     }
@@ -81,7 +81,7 @@ function gasUpdateActivity(payload, user) {
   var foundRow = -1;
 
   for (var i = 1; i < data.length; i++) {
-    if (data[i][0] === actId) {
+    if (String(data[i][0] || '').trim() === String(actId).trim()) {
       foundRow = i + 1;
       break;
     }

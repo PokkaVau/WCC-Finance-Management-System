@@ -193,7 +193,7 @@ class AccountsModule {
           <div style="font-size:36px; margin-bottom:12px;">🏦</div>
           <h3 style="font-size:16px; font-weight:700; color:var(--text-primary); margin-bottom:6px;">No Accounts Found</h3>
           <p style="font-size:13px; color:var(--text-tertiary); max-width:400px; margin:0 auto 16px auto;">
-            ${this.searchQuery ? `No account matched your search "${this.searchQuery}".` : 'No financial accounts or vaults registered under this filter.'}
+            ${this.searchQuery ? `No account matched your search "${window.escapeHTML(this.searchQuery)}".` : 'No financial accounts or vaults registered under this filter.'}
           </p>
           <button class="btn btn-primary btn-sm" onclick="window.accountsModule.openAddModal()">+ Add New Account / Vault</button>
         </div>
@@ -350,7 +350,7 @@ class AccountsModule {
       }
     } catch (err) {
       console.error('Failed to create account:', err);
-      window.UI.showToast(`Error creating account: ${err.message}`, 'danger');
+      window.UI.showToast(`Error creating account: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }
@@ -434,7 +434,7 @@ class AccountsModule {
       }
     } catch (err) {
       console.error('Failed to update account:', err);
-      window.UI.showToast(`Error updating account: ${err.message}`, 'danger');
+      window.UI.showToast(`Error updating account: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }

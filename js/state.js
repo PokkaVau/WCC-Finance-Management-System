@@ -39,6 +39,9 @@ class StateStore {
       }
     });
 
+    // Recompute derived account/member/activity balances to stay drift-free
+    this.recalculateDerivedBalances();
+
     // Active session
     const savedUser = localStorage.getItem(CONFIG.STORAGE_KEYS.AUTH_USER);
     this.currentUser = savedUser ? JSON.parse(savedUser) : this.data.users[0];
@@ -95,6 +98,116 @@ class StateStore {
     this.data = JSON.parse(JSON.stringify(INITIAL_MOCK_DATA));
     this.saveState();
     this.notify('DATA_RESET', null);
+  }
+
+  // --- Deterministic Derived Balance Engine (Zero Drift / Zero Double-Counting) ---
+  recalculateDerivedBalances() {
+    const round2 = (v) => Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+    const income = this.data.income || [];
+    const expenses = this.data.expenses || [];
+    const reimbursements = this.data.reimbursements || [];
+    const advances = this.data.advances || [];
+    const settlements = this.data.advanceSettlements || [];
+    const accounts = this.data.accounts || [];
+    const activities = this.data.activities || [];
+    const members = this.data.members || [];
+
+    const reimByExpenseId = new Map();
+    reimbursements.forEach(r => {
+      if (r.expenseId) reimByExpenseId.set(String(r.expenseId).trim(), r);
+    });
+
+    // 1. Accounts: openingBalance + income - directExpenses - paidReimbursements - advances + positiveRefunds
+    const accDelta = new Map();
+    const addAccDelta = (accId, amt) => {
+      const id = String(accId || '').trim();
+      if (!id) return;
+      accDelta.set(id, (accDelta.get(id) || 0) + Number(amt || 0));
+    };
+
+    income.forEach(i => addAccDelta(i.accountId, Number(i.amount || 0)));
+    expenses.forEach(e => {
+      const isPersonal = !!e.isMemberPersonalExpense;
+      if (!isPersonal) {
+        addAccDelta(e.accountId, -Number(e.amount || 0));
+      } else if (!reimByExpenseId.has(String(e.id || '').trim()) && e.status === 'Paid' && e.accountId) {
+        addAccDelta(e.accountId, -Number(e.amount || 0));
+      }
+    });
+    reimbursements.forEach(r => {
+      if (r.approvalStatus === 'Paid') {
+        addAccDelta(r.paymentAccountId, -Number(r.amount || 0));
+      }
+    });
+    advances.forEach(a => addAccDelta(a.accountId, -Number(a.advanceAmount || 0)));
+    settlements.forEach(s => {
+      const diff = Number(s.advanceAmount || 0) - Number(s.actualExpense || 0);
+      if (diff > 0) addAccDelta(s.refundAccountId, diff);
+    });
+
+    accounts.forEach(acc => {
+      const opening = Number(acc.openingBalance || 0);
+      const delta = accDelta.get(String(acc.id || '').trim()) || 0;
+      acc.currentBalance = round2(opening + delta);
+    });
+
+    // 2. Activities: actualExpense = sum of linked expenses
+    const actTotals = new Map();
+    expenses.forEach(e => {
+      const aid = String(e.activityId || '').trim();
+      if (aid) actTotals.set(aid, (actTotals.get(aid) || 0) + Number(e.amount || 0));
+    });
+    activities.forEach(act => {
+      act.actualExpense = round2(actTotals.get(String(act.id || '').trim()) || 0);
+    });
+
+    // 3. Members: personal expenses, reimbursed, outstanding, active advances
+    const mbrStats = new Map();
+    const mbrNameToId = new Map();
+    members.forEach(m => {
+      const id = String(m.id || '').trim();
+      if (id) {
+        mbrStats.set(id, { personal: 0, reimbursed: 0, outstanding: 0, activeAdvances: 0 });
+        if (m.name) mbrNameToId.set(String(m.name).trim().toLowerCase(), id);
+      }
+    });
+    const getMbr = (id, name) => {
+      const tid = String(id || '').trim();
+      if (tid && mbrStats.has(tid)) return mbrStats.get(tid);
+      const tname = String(name || '').trim().toLowerCase();
+      if (tname && mbrNameToId.has(tname)) return mbrStats.get(mbrNameToId.get(tname));
+      return null;
+    };
+
+    expenses.forEach(e => {
+      if (e.isMemberPersonalExpense) {
+        const linkedReim = reimByExpenseId.get(String(e.id || '').trim());
+        const st = getMbr(linkedReim ? linkedReim.memberId : '', e.paidBy);
+        if (st) st.personal += Number(e.amount || 0);
+      }
+    });
+    reimbursements.forEach(r => {
+      const st = getMbr(r.memberId, r.memberName);
+      if (!st) return;
+      const amt = Number(r.amount || 0);
+      if (r.approvalStatus === 'Paid') st.reimbursed += amt;
+      else if (r.approvalStatus !== 'Rejected') st.outstanding += amt;
+    });
+    advances.forEach(a => {
+      if (a.status !== 'Settled' && a.status !== 'Closed') {
+        const st = getMbr(a.memberId, a.memberName);
+        if (st) st.activeAdvances += Number(a.advanceAmount || 0);
+      }
+    });
+    members.forEach(m => {
+      const st = mbrStats.get(String(m.id || '').trim());
+      if (st) {
+        m.totalPersonalExpenses = round2(st.personal);
+        m.totalReimbursed = round2(st.reimbursed);
+        m.currentOutstanding = round2(st.outstanding);
+        m.activeAdvances = round2(st.activeAdvances);
+      }
+    });
   }
 
   // --- Financial Aggregators & Accounting Computations ---

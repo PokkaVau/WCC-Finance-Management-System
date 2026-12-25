@@ -133,20 +133,74 @@ function gasUpdateExpense(payload, user) {
   var foundRow = -1;
   var reimId = '';
 
+  var oldReimId = '';
   for (var i = 1; i < expData.length; i++) {
-    if (expData[i][0] === expenseId) {
+    if (String(expData[i][0] || '').trim() === String(expenseId).trim()) {
       foundRow = i + 1;
-      reimId = expData[i][16] || '';
+      oldReimId = String(expData[i][16] || '').trim();
       break;
     }
   }
 
   if (foundRow === -1) throw new Error('Expense not found with ID: ' + expenseId);
 
+  var oldRow = expData[foundRow - 1];
+  var oldWasPersonal = (oldRow[15] === true || String(oldRow[15]).toUpperCase() === 'TRUE');
   var isPersonal = !!payload.isMemberPersonalExpense;
   var status = isPersonal ? 'Pending Reimbursement' : 'Paid';
+  var reimId = oldReimId;
 
-  var oldRow = expData[foundRow - 1];
+  // Handle Personal <-> Direct transitions cleanly (prevent orphaned reimbursements)
+  if (oldWasPersonal && !isPersonal) {
+    deleteMatchingRows(GAS_CONFIG.SHEETS.REIMBURSEMENTS, function(row) {
+      var matchId = reimId && String(row[0] || '').trim() === reimId;
+      var matchExp = String(row[3] || '').trim() === String(expenseId).trim();
+      return (matchId || matchExp) && String(row[10] || '').trim() !== 'Paid';
+    });
+    reimId = '';
+  } else if (!oldWasPersonal && isPersonal && !reimId) {
+    reimId = generateUniqueId('WCC-REIM', GAS_CONFIG.SHEETS.REIMBURSEMENTS);
+    appendSheetRow(GAS_CONFIG.SHEETS.REIMBURSEMENTS, [
+      reimId,
+      payload.memberId || '',
+      payload.paidBy || '',
+      expenseId,
+      payload.activityId || '',
+      payload.activityName || '',
+      payload.category || '',
+      payload.description || '',
+      amount,
+      payload.date || new Date().toISOString().substring(0, 10),
+      'Submitted',
+      '',
+      'Pending',
+      '',
+      '',
+      oldRow[13] || '',
+      'Auto-created when expense switched to Personal Payment'
+    ]);
+  } else if (isPersonal && reimId) {
+    var reimSheet = getSheet(GAS_CONFIG.SHEETS.REIMBURSEMENTS);
+    var reimData = reimSheet.getDataRange().getValues();
+    for (var r = 1; r < reimData.length; r++) {
+      if (String(reimData[r][0] || '').trim() === reimId || String(reimData[r][3] || '').trim() === String(expenseId).trim()) {
+        var rr = reimData[r].slice();
+        if (String(rr[10] || '').trim() === 'Paid') {
+          status = 'Paid'; // Preserve Paid status if reimbursement was already disbursed
+        }
+        if (payload.memberId !== undefined) rr[1] = payload.memberId || '';
+        if (payload.paidBy) rr[2] = payload.paidBy;
+        rr[4] = payload.activityId;
+        rr[5] = payload.activityName;
+        rr[6] = payload.category;
+        rr[7] = payload.description;
+        rr[8] = amount;
+        reimSheet.getRange(r + 1, 1, 1, rr.length).setValues([rr]);
+        break;
+      }
+    }
+  }
+
   var oldRecord = {
     id: oldRow[0],
     date: oldRow[1],
@@ -166,8 +220,8 @@ function gasUpdateExpense(payload, user) {
     payload.description,
     amount,
     payload.paymentMethod,
-    payload.accountId || '',
-    payload.accountName || (isPersonal ? 'Pending Reimbursement' : ''),
+    isPersonal ? (status === 'Paid' ? (oldRow[8] || '') : '') : (payload.accountId || ''),
+    isPersonal ? (status === 'Paid' ? (oldRow[9] || '') : 'Pending Reimbursement') : (payload.accountName || ''),
     payload.paidBy,
     payload.vendorOrMember || '',
     payload.referenceNumber || '',
@@ -182,24 +236,6 @@ function gasUpdateExpense(payload, user) {
   ];
   expSheet.getRange(foundRow, 1, 1, updatedExpRow.length).setValues([updatedExpRow]);
 
-  // Sync with Reimbursements Sheet if exists
-  if (reimId) {
-    var reimSheet = getSheet(GAS_CONFIG.SHEETS.REIMBURSEMENTS);
-    var reimData = reimSheet.getDataRange().getValues();
-    for (var r = 1; r < reimData.length; r++) {
-      if (reimData[r][0] === reimId) {
-        var rr = reimData[r].slice();
-        rr[4] = payload.activityId;
-        rr[5] = payload.activityName;
-        rr[6] = payload.category;
-        rr[7] = payload.description;
-        rr[8] = amount;
-        reimSheet.getRange(r + 1, 1, 1, rr.length).setValues([rr]);
-        break;
-      }
-    }
-  }
-
   // Sync with Transactions Sheet safely in a single RPC call
   var txnSheet = getSheet(GAS_CONFIG.SHEETS.TRANSACTIONS);
   var txnData = txnSheet.getDataRange().getValues();
@@ -213,8 +249,8 @@ function gasUpdateExpense(payload, user) {
       tr[6] = payload.description;
       tr[7] = amount;
       tr[8] = payload.paymentMethod;
-      tr[9] = payload.accountId || '';
-      tr[10] = payload.accountName || (isPersonal ? 'Pending Reimbursement' : '');
+      tr[9] = updatedExpRow[8];
+      tr[10] = updatedExpRow[9];
       tr[11] = payload.paidBy;
       tr[13] = payload.vendorOrMember || '';
       tr[14] = payload.referenceNumber || '';
@@ -229,6 +265,8 @@ function gasUpdateExpense(payload, user) {
   return {
     success: true,
     id: expenseId,
+    reimbursementId: reimId,
+    status: status,
     amount: amount,
     activityName: payload.activityName
   };

@@ -76,7 +76,7 @@ function gasUpdateAccount(payload, user) {
   var foundRow = -1;
 
   for (var i = 1; i < data.length; i++) {
-    if (data[i][0] === accountId) {
+    if (String(data[i][0] || '').trim() === String(accountId).trim()) {
       foundRow = i + 1;
       break;
     }
