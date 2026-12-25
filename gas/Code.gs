@@ -52,35 +52,69 @@ function doPost(e) {
 }
 
 /**
- * Server-Side Authentication & Role Verification against Database
+ * Server-Side Authentication & Role Verification against Database (cached 60s)
  */
+var _usersListCache = null;
+
+function getCachedUsersList() {
+  if (_usersListCache) return _usersListCache;
+
+  var scriptCache = CacheService.getScriptCache();
+  var cachedJson = scriptCache.get('WCC_USERS_LIST');
+  if (cachedJson) {
+    try {
+      _usersListCache = JSON.parse(cachedJson);
+      return _usersListCache;
+    } catch (e) {}
+  }
+
+  var usersSheet = getSheet(GAS_CONFIG.SHEETS.USERS);
+  var data = usersSheet.getDataRange().getValues();
+  var users = [];
+  for (var i = 1; i < data.length; i++) {
+    users.push({
+      id: String(data[i][0] || '').trim(),
+      name: String(data[i][1] || '').trim(),
+      email: String(data[i][2] || '').trim(),
+      role: String(data[i][3] || '').trim(),
+      status: String(data[i][5] || 'Active').trim()
+    });
+  }
+
+  try {
+    scriptCache.put('WCC_USERS_LIST', JSON.stringify(users), 60);
+  } catch (e) {}
+
+  _usersListCache = users;
+  return users;
+}
+
+function invalidateUsersCache() {
+  _usersListCache = null;
+  try {
+    CacheService.getScriptCache().remove('WCC_USERS_LIST');
+  } catch (e) {}
+}
+
 function verifyServerPermission(user, allowedRoles) {
   if (!user || (!user.email && !user.name)) {
     throw new Error('Authentication required: Missing user credentials.');
   }
 
-  var usersSheet = getSheet(GAS_CONFIG.SHEETS.USERS);
-  var data = usersSheet.getDataRange().getValues();
+  var users = getCachedUsersList();
 
   // If initial deployment has no users table rows yet, allow initial Admin bootstrapping
-  if (data.length <= 1) {
+  if (users.length === 0) {
     return { name: user.name || 'Admin', role: user.role || 'Admin', email: user.email || 'admin@wcc.org' };
   }
 
   var normalizedEmail = user.email ? String(user.email).trim().toLowerCase() : '';
   var foundUser = null;
 
-  for (var i = 1; i < data.length; i++) {
-    var rowId = String(data[i][0] || '').trim();
-    var rowEmail = String(data[i][2] || '').trim().toLowerCase();
-    if ((normalizedEmail && rowEmail === normalizedEmail) || (user.id && rowId === user.id)) {
-      foundUser = {
-        id: data[i][0],
-        name: data[i][1],
-        email: data[i][2],
-        role: data[i][3],
-        status: data[i][5] || 'Active'
-      };
+  for (var i = 0; i < users.length; i++) {
+    var u = users[i];
+    if ((normalizedEmail && u.email.toLowerCase() === normalizedEmail) || (user.id && u.id === user.id)) {
+      foundUser = u;
       break;
     }
   }
@@ -88,15 +122,9 @@ function verifyServerPermission(user, allowedRoles) {
   // Fallback to name match if email wasn't provided
   if (!foundUser && user.name) {
     var normalizedName = String(user.name).trim().toLowerCase();
-    for (var j = 1; j < data.length; j++) {
-      if (String(data[j][1] || '').trim().toLowerCase() === normalizedName) {
-        foundUser = {
-          id: data[j][0],
-          name: data[j][1],
-          email: data[j][2],
-          role: data[j][3],
-          status: data[j][5] || 'Active'
-        };
+    for (var j = 0; j < users.length; j++) {
+      if (users[j].name.toLowerCase() === normalizedName) {
+        foundUser = users[j];
         break;
       }
     }
@@ -120,7 +148,7 @@ function verifyServerPermission(user, allowedRoles) {
 }
 
 /**
- * Universal Server Action Router with Role-Based Access Control
+ * Universal Server Action Router with Role-Based Access Control & Single-Lock Writes
  */
 function handleApiAction(action, payload, user) {
   switch (action) {
@@ -144,87 +172,110 @@ function handleApiAction(action, payload, user) {
 
     case 'createExpense': {
       var authUser = verifyServerPermission(user);
-      return gasCreateExpense(payload, authUser);
+      return withScriptLock(function() { return gasCreateExpense(payload, authUser); });
     }
 
     case 'updateExpense': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasUpdateExpense(payload, authUser);
+      return withScriptLock(function() { return gasUpdateExpense(payload, authUser); });
+    }
+
+    case 'deleteExpense': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      return withScriptLock(function() { return gasDeleteExpense(payload, authUser); });
     }
 
     case 'createIncome': {
       var authUser = verifyServerPermission(user);
-      return gasCreateIncome(payload, authUser);
+      return withScriptLock(function() { return gasCreateIncome(payload, authUser); });
     }
 
     case 'updateIncome': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasUpdateIncome(payload, authUser);
+      return withScriptLock(function() { return gasUpdateIncome(payload, authUser); });
+    }
+
+    case 'deleteIncome': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      return withScriptLock(function() { return gasDeleteIncome(payload, authUser); });
     }
 
     case 'createActivity': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Project Lead']);
-      return gasCreateActivity(payload, authUser);
+      return withScriptLock(function() { return gasCreateActivity(payload, authUser); });
     }
 
     case 'updateActivity': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Project Lead']);
-      return gasUpdateActivity(payload, authUser);
+      return withScriptLock(function() { return gasUpdateActivity(payload, authUser); });
+    }
+
+    case 'deleteActivity': {
+      var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager']);
+      return withScriptLock(function() { return gasDeleteActivity(payload, authUser); });
     }
 
     case 'closeActivity': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Project Lead']);
-      return gasCloseActivity(payload, authUser);
+      return withScriptLock(function() { return gasCloseActivity(payload, authUser); });
     }
 
     case 'createAdvance': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Treasurer']);
-      return gasCreateAdvance(payload, authUser);
+      return withScriptLock(function() { return gasCreateAdvance(payload, authUser); });
     }
 
     case 'updateAdvance': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer', 'Treasurer']);
-      return gasUpdateAdvance(payload, authUser);
+      return withScriptLock(function() { return gasUpdateAdvance(payload, authUser); });
     }
 
     case 'settleAdvance': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasSettleAdvance(payload, authUser);
+      return withScriptLock(function() { return gasSettleAdvance(payload, authUser); });
     }
 
     case 'updateReimbursement': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasUpdateReimbursement(payload, authUser);
+      return withScriptLock(function() { return gasUpdateReimbursement(payload, authUser); });
     }
 
     case 'disburseReimbursement': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasDisburseReimbursement(payload, authUser);
+      return withScriptLock(function() { return gasDisburseReimbursement(payload, authUser); });
     }
 
     case 'createVendor': {
       var authUser = verifyServerPermission(user);
-      return gasCreateVendor(payload, authUser);
+      return withScriptLock(function() { return gasCreateVendor(payload, authUser); });
     }
 
     case 'createAccount': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasCreateAccount(payload, authUser);
+      return withScriptLock(function() { return gasCreateAccount(payload, authUser); });
     }
 
     case 'updateAccount': {
       var authUser = verifyServerPermission(user, ['Admin', 'Finance Manager', 'Finance Officer']);
-      return gasUpdateAccount(payload, authUser);
+      return withScriptLock(function() { return gasUpdateAccount(payload, authUser); });
     }
 
     case 'createUser': {
       var authUser = verifyServerPermission(user, ['Admin']);
-      return gasCreateUser(payload, authUser);
+      return withScriptLock(function() {
+        var res = gasCreateUser(payload, authUser);
+        invalidateUsersCache();
+        return res;
+      });
     }
 
     case 'updateUser': {
       var authUser = verifyServerPermission(user, ['Admin']);
-      return gasUpdateUser(payload, authUser);
+      return withScriptLock(function() {
+        var res = gasUpdateUser(payload, authUser);
+        invalidateUsersCache();
+        return res;
+      });
     }
 
     case 'uploadDriveFile': {

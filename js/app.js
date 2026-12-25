@@ -18,10 +18,9 @@ class DashboardModule {
     if (balEl) balEl.textContent = window.UI.formatMoney(kpis.currentBalance);
     if (reimEl) reimEl.textContent = window.UI.formatMoney(kpis.pendingReimbursements);
 
-    // Render Charts
+    // Render Charts (only active canvases present on dashboard)
     window.chartEngine?.renderIncomeExpenseChart('chart-income-expense');
     window.chartEngine?.renderCategoryExpenseChart('chart-category-expense');
-    window.chartEngine?.renderActivityTypeChart('chart-activity-type');
 
     // Render Recent Transactions
     const recentTable = document.getElementById('dashboard-recent-txns');
@@ -76,10 +75,13 @@ class AppInitializer {
       window.api.syncFromCloud(true);
     }
 
-    // Subscribe to state updates
+    // Subscribe to state updates (mark dropdowns dirty & only re-render visible view)
+    this._dropdownsDirty = false;
     window.store.subscribe((event) => {
-      this.populateSelectDropdowns();
-      this.updateHeaderStatus();
+      this._dropdownsDirty = true;
+      if (event === 'MODE_CHANGED') {
+        this.updateHeaderStatus();
+      }
       if (window.store.activeView === 'dashboard') {
         window.dashboardModule.render();
       }
@@ -138,6 +140,7 @@ class AppInitializer {
    * Populate all select options across all modals dynamically from state store
    */
   populateSelectDropdowns() {
+    this._dropdownsDirty = false;
     const activities = window.store.data.activities || [];
     const projects = window.store.data.projects || [];
     const accounts = window.store.data.accounts || [];
@@ -329,21 +332,25 @@ class AppInitializer {
       }
     });
 
-    // Global Search Input
+    // Global Search Input (debounced for smooth typing on large ledgers)
+    let searchDebounceTimer = null;
     document.getElementById('global-search-input')?.addEventListener('input', (e) => {
       const q = e.target.value;
-      if (window.store.activeView === 'transactions') {
-        window.transactionsModule.search(q);
-      } else if (window.store.activeView === 'expenses') {
-        window.expensesModule.searchQuery = q;
-        window.expensesModule.render();
-      } else if (window.store.activeView === 'income') {
-        window.incomeModule.searchQuery = q;
-        window.incomeModule.render();
-      } else if (window.store.activeView === 'activities') {
-        window.activitiesModule.searchQuery = q;
-        window.activitiesModule.render();
-      }
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        if (window.store.activeView === 'transactions') {
+          window.transactionsModule.search(q);
+        } else if (window.store.activeView === 'expenses') {
+          window.expensesModule.searchQuery = q;
+          window.expensesModule.render();
+        } else if (window.store.activeView === 'income') {
+          window.incomeModule.searchQuery = q;
+          window.incomeModule.render();
+        } else if (window.store.activeView === 'activities') {
+          window.activitiesModule.searchQuery = q;
+          window.activitiesModule.render();
+        }
+      }, 150);
     });
   }
 }

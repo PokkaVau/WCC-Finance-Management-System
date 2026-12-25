@@ -39,7 +39,7 @@ class TransactionsModule {
     if (list.length === 0) {
       container.innerHTML = `
         <tr>
-          <td colspan="8" class="text-center py-5">
+          <td colspan="9" class="text-center py-5">
             <div class="empty-state">
               <div class="empty-state-icon">📋</div>
               <div class="empty-state-title">No transactions found</div>
@@ -52,6 +52,7 @@ class TransactionsModule {
     }
 
     const canEdit = window.auth && window.auth.canEditFinance();
+    const canDelete = window.auth && window.auth.canDeleteFinance();
 
     container.innerHTML = list.map(t => {
       const isIncome = t.type === 'Income';
@@ -81,15 +82,39 @@ class TransactionsModule {
           </td>
           <td>${window.UI.getStatusBadge(t.status)}</td>
           <td class="actions-cell">
-            ${canEdit ? `
-              <button type="button" class="btn btn-outline btn-xs" onclick="window.transactionsModule.openEditTransaction('${window.escapeHTML(t.id)}')" title="Edit Transaction Record">
-                ✏️ Edit
-              </button>
+            ${(canEdit || canDelete) ? `
+              <div class="action-btn-group">
+                ${canEdit ? `
+                  <button type="button" class="btn btn-outline btn-xs" onclick="window.transactionsModule.openEditTransaction('${window.escapeHTML(t.id)}')" title="Edit Transaction Record">
+                    ✏️ Edit
+                  </button>
+                ` : ''}
+                ${canDelete ? `
+                  <button type="button" class="btn btn-outline-danger btn-xs" onclick="window.transactionsModule.confirmDeleteTransaction('${window.escapeHTML(t.id)}')" title="Delete Transaction Record">
+                    🗑️ Delete
+                  </button>
+                ` : ''}
+              </div>
             ` : '-'}
           </td>
         </tr>
       `;
     }).join('');
+  }
+
+  findLinkedRecord(txn) {
+    if (!txn) return null;
+    if (txn.type === 'Expense') {
+      return (window.store.data.expenses || []).find(e =>
+        window.api.matchesLocalTransaction(txn, 'Expense', e)
+      ) || null;
+    }
+    if (txn.type === 'Income') {
+      return (window.store.data.income || []).find(i =>
+        window.api.matchesLocalTransaction(txn, 'Income', i)
+      ) || null;
+    }
+    return null;
   }
 
   openEditTransaction(txnId) {
@@ -102,26 +127,42 @@ class TransactionsModule {
       window.UI.showToast('Transaction record not found.', 'error');
       return;
     }
-    if (txn.type === 'Expense') {
-      const exp = (window.store.data.expenses || []).find(e => 
-        e.id === txn.id || 
-        (e.date === txn.date && Math.abs(Number(e.amount) - Number(txn.amount)) < 0.01 && e.description === txn.description)
-      ) || (window.store.data.expenses || [])[0];
-      if (exp && window.expensesModule) {
-        window.expensesModule.openEditModal(exp.id);
+    const linked = this.findLinkedRecord(txn);
+    if (linked) {
+      if (txn.type === 'Expense' && window.expensesModule) {
+        window.expensesModule.openEditModal(linked.id);
         return;
       }
-    } else if (txn.type === 'Income') {
-      const inc = (window.store.data.income || []).find(i => 
-        i.id === txn.id || 
-        (i.date === txn.date && Math.abs(Number(i.amount) - Number(txn.amount)) < 0.01)
-      ) || (window.store.data.income || [])[0];
-      if (inc && window.incomeModule) {
-        window.incomeModule.openEditModal(inc.id);
+      if (txn.type === 'Income' && window.incomeModule) {
+        window.incomeModule.openEditModal(linked.id);
         return;
       }
     }
     window.UI.showToast('Could not find linked record to edit.', 'warning');
+  }
+
+  confirmDeleteTransaction(txnId) {
+    if (!window.auth || !window.auth.canDeleteFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Manager can delete records.', 'error');
+      return;
+    }
+    const txn = (window.store.data.transactions || []).find(t => t.id === txnId);
+    if (!txn) {
+      window.UI.showToast('Transaction record not found.', 'error');
+      return;
+    }
+    const linked = this.findLinkedRecord(txn);
+    if (linked) {
+      if (txn.type === 'Expense' && window.expensesModule) {
+        window.expensesModule.confirmDeleteExpense(linked.id);
+        return;
+      }
+      if (txn.type === 'Income' && window.incomeModule) {
+        window.incomeModule.confirmDeleteIncome(linked.id);
+        return;
+      }
+    }
+    window.UI.showToast('Could not find linked Expense/Income record to delete.', 'warning');
   }
 
   setFilter(type) {

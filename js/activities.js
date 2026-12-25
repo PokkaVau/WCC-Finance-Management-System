@@ -113,6 +113,11 @@ class ActivitiesModule {
                 ✓ Closed
               </button>
             `}
+            ${window.auth && window.auth.canDeleteFinance() ? `
+              <button class="btn btn-outline-danger btn-sm" onclick="window.activitiesModule.confirmDeleteActivity('${window.escapeHTML(act.id)}')" title="Delete Activity & Linked Expenses">
+                🗑️ Delete
+              </button>
+            ` : ''}
           </div>
         </div>
       `;
@@ -157,6 +162,11 @@ class ActivitiesModule {
             <button class="btn btn-outline btn-sm" style="background:rgba(255,255,255,0.15); color:#fff; border-color:rgba(255,255,255,0.3);" onclick="window.reportsModule.exportActivityExcel('${window.escapeHTML(activity.id)}')">
               📊 Export Excel/CSV
             </button>
+            ${window.auth && window.auth.canDeleteFinance() ? `
+              <button class="btn btn-danger btn-sm" onclick="window.activitiesModule.confirmDeleteActivity('${window.escapeHTML(activity.id)}')">
+                🗑️ Delete Activity
+              </button>
+            ` : ''}
           </div>
         </div>
 
@@ -386,15 +396,62 @@ class ActivitiesModule {
       window.UI.closeModal('modal-close-activity');
       window.UI.showToast('Activity successfully marked as Completed and locked.', 'success');
       this.render();
-      window.dashboardModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
     } catch (err) {
       window.UI.showToast(`Error closing activity: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(confirmBtn, false);
     }
+  }
+
+  confirmDeleteActivity(activityId) {
+    if (!window.auth || !window.auth.canDeleteFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Manager can delete activities.', 'error');
+      return;
+    }
+
+    const summary = window.store.getActivityFinancialSummary(activityId);
+    if (!summary) {
+      window.UI.showToast('Activity record not found: ' + activityId, 'error');
+      return;
+    }
+
+    const { activity, expenses, income, reimbursements, advances, totalExpense } = summary;
+
+    window.UI.confirmDelete({
+      title: 'Delete Activity & Linked Expenses',
+      message: `Are you sure you want to permanently delete "${activity.name}" (${activity.id})?`,
+      detailsHtml: `
+        <div><strong>Will be deleted:</strong></div>
+        <ul style="margin:4px 0 6px 18px; padding:0;">
+          <li><strong>${expenses.length}</strong> linked expense(s) (Total: ${window.UI.formatMoney(totalExpense)})</li>
+          <li><strong>${reimbursements.length}</strong> linked reimbursement claim(s)</li>
+          <li><strong>${advances.length}</strong> linked advance(s) & settlement(s)</li>
+          <li>All related expense/advance ledger transactions</li>
+        </ul>
+        <div style="font-size:12px;">Account & member balances will be automatically reverted.</div>
+        ${income.length > 0 ? `<div style="margin-top:6px; color:var(--text-primary);">ℹ️ <strong>${income.length}</strong> income/donation record(s) linked to this activity will be <strong>kept safe</strong> and moved to <em>General Fund</em>.</div>` : ''}
+      `,
+      confirmText: 'Delete Activity & Expenses',
+      onConfirm: async () => {
+        try {
+          const res = await window.api.request('deleteActivity', { activityId: activity.id });
+          const delExpCount = res?.deletedExpensesCount ?? expenses.length;
+          window.UI.showToast(`Deleted "${activity.name}" and ${delExpCount} linked expense(s).`, 'success');
+          if (window.store.activeView === 'activity-statement') {
+            window.UI.navigateTo('activities');
+          } else {
+            this.render();
+          }
+          window.expensesModule?.render();
+          window.transactionsModule?.render();
+          window.reimbursementsModule?.render();
+          window.advancesModule?.render();
+          window.incomeModule?.render();
+        } catch (err) {
+          window.UI.showToast(`Failed to delete activity: ${err.message}`, 'error');
+        }
+      }
+    });
   }
 
   async handleFormSubmit(event) {
@@ -414,14 +471,14 @@ class ActivitiesModule {
       return;
     }
 
-    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('.btn-primary');
-    if (window.UI.setButtonLoading(submitBtn, true, 'Creating Activity...') === false) {
-      return;
-    }
-
     const budgetVal = parseFloat(form.budget ? form.budget.value : 0) || 0;
     if (isNaN(budgetVal) || budgetVal < 0 || !Number.isFinite(budgetVal) || budgetVal > 1000000000) {
       window.UI.showToast('Please enter a valid budget amount (Max ৳1,000,000,000).', 'warning');
+      return;
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('.btn-primary');
+    if (window.UI.setButtonLoading(submitBtn, true, 'Creating Activity...') === false) {
       return;
     }
 
@@ -443,10 +500,6 @@ class ActivitiesModule {
       window.UI.showToast(`Activity "${payload.name}" created successfully!`, 'success');
       form.reset();
       this.render();
-      window.dashboardModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
     } catch (err) {
       window.UI.showToast(`Failed to create activity: ${err.message}`, 'error');
     } finally {
@@ -530,10 +583,6 @@ class ActivitiesModule {
       window.UI.closeModal('modal-edit-activity');
       window.UI.showToast(`Activity "${payload.name}" updated successfully!`, 'success');
       this.render();
-      window.dashboardModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
     } catch (err) {
       window.UI.showToast(`Failed to update activity: ${err.message}`, 'error');
     } finally {

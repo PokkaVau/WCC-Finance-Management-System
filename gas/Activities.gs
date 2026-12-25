@@ -89,15 +89,23 @@ function gasUpdateActivity(payload, user) {
 
   if (foundRow === -1) throw new Error('Activity ID not found: ' + actId);
 
-  sheet.getRange(foundRow, 2).setValue(payload.name);
-  sheet.getRange(foundRow, 3).setValue(payload.type);
-  sheet.getRange(foundRow, 4).setValue(payload.startDate);
-  sheet.getRange(foundRow, 5).setValue(payload.endDate || '');
-  sheet.getRange(foundRow, 6).setValue(payload.location || 'Dhaka');
-  sheet.getRange(foundRow, 7).setValue(payload.description || '');
-  sheet.getRange(foundRow, 8).setValue(budget);
-  sheet.getRange(foundRow, 10).setValue(payload.responsiblePerson || '');
-  if (payload.notes !== undefined) sheet.getRange(foundRow, 13).setValue(payload.notes);
+  var oldRow = data[foundRow - 1];
+  var updatedRow = [
+    oldRow[0],
+    payload.name,
+    payload.type,
+    payload.startDate,
+    payload.endDate || '',
+    payload.location || 'Dhaka',
+    payload.description || '',
+    budget,
+    oldRow[8] || 0,
+    payload.responsiblePerson || '',
+    oldRow[10] || 'Active',
+    oldRow[11] || '',
+    payload.notes !== undefined ? payload.notes : (oldRow[12] || '')
+  ];
+  sheet.getRange(foundRow, 1, 1, updatedRow.length).setValues([updatedRow]);
 
   gasLogAudit(user, 'Update Activity', 'Activities', actId, 'Updated activity "' + payload.name + '" (Budget: ৳' + budget + ')');
 
@@ -106,5 +114,112 @@ function gasUpdateActivity(payload, user) {
     activityId: actId,
     name: payload.name,
     budget: budget
+  };
+}
+
+/**
+ * Delete an Activity and cascade-delete all linked expenses, reimbursements,
+ * expense transactions, advances, and advance settlements.
+ * Linked Income records are preserved and reassigned to General Fund.
+ */
+function gasDeleteActivity(payload, user) {
+  var actId = payload.activityId || payload.id;
+  if (!actId) throw new Error('Activity ID is required for deletion.');
+
+  var deletedActs = deleteMatchingRows(GAS_CONFIG.SHEETS.ACTIVITIES, function(row) {
+    return String(row[0] || '') === String(actId);
+  });
+
+  if (deletedActs.length === 0) {
+    // Fallback: check Projects sheet in case it originated there
+    deletedActs = deleteMatchingRows(GAS_CONFIG.SHEETS.PROJECTS, function(row) {
+      return String(row[0] || '') === String(actId);
+    });
+  }
+
+  if (deletedActs.length === 0) throw new Error('Activity ID not found: ' + actId);
+
+  var actName = String(deletedActs[0][1] || actId);
+
+  // 1. Delete all linked expenses
+  var deletedExpenses = deleteMatchingRows(GAS_CONFIG.SHEETS.EXPENSES, function(row) {
+    return String(row[2] || '') === String(actId);
+  });
+
+  var deletedExpenseIds = {};
+  for (var e = 0; e < deletedExpenses.length; e++) {
+    deletedExpenseIds[String(deletedExpenses[e][0])] = true;
+  }
+
+  // 2. Delete all linked reimbursements (by activityId or deleted expenseId)
+  var deletedReims = deleteMatchingRows(GAS_CONFIG.SHEETS.REIMBURSEMENTS, function(row) {
+    return String(row[4] || '') === String(actId) || deletedExpenseIds[String(row[3] || '')];
+  });
+
+  // 3. Delete all linked advances and advance settlements
+  var deletedAdvances = deleteMatchingRows(GAS_CONFIG.SHEETS.ADVANCES, function(row) {
+    return String(row[3] || '') === String(actId);
+  });
+  var deletedSettlements = deleteMatchingRows(GAS_CONFIG.SHEETS.ADVANCE_SETTLEMENTS, function(row) {
+    return String(row[4] || '') === String(actId);
+  });
+
+  // 4. Delete expense transactions linked to this activity; reassign Income transactions to General Fund
+  var deletedTxns = deleteMatchingRows(GAS_CONFIG.SHEETS.TRANSACTIONS, function(row) {
+    return String(row[3] || '') === String(actId) && String(row[2] || '') !== 'Income';
+  });
+
+  // Reassign any Income rows (both Income and Transactions sheets) to General Fund so real donations are never lost
+  var incSheet = getSheet(GAS_CONFIG.SHEETS.INCOME);
+  if (incSheet.getLastRow() > 1) {
+    var incData = incSheet.getDataRange().getValues();
+    var incChanged = false;
+    for (var i = 1; i < incData.length; i++) {
+      if (String(incData[i][4] || '') === String(actId)) {
+        incData[i][4] = '';
+        incData[i][5] = 'General Fund';
+        incChanged = true;
+      }
+    }
+    if (incChanged) {
+      incSheet.getRange(1, 1, incData.length, incData[0].length).setValues(incData);
+    }
+  }
+
+  var txnSheet = getSheet(GAS_CONFIG.SHEETS.TRANSACTIONS);
+  if (txnSheet.getLastRow() > 1) {
+    var txnData = txnSheet.getDataRange().getValues();
+    var txnChanged = false;
+    for (var t = 1; t < txnData.length; t++) {
+      if (String(txnData[t][3] || '') === String(actId) && String(txnData[t][2] || '') === 'Income') {
+        txnData[t][3] = '';
+        txnData[t][4] = 'General Fund';
+        txnChanged = true;
+      }
+    }
+    if (txnChanged) {
+      txnSheet.getRange(1, 1, txnData.length, txnData[0].length).setValues(txnData);
+    }
+  }
+
+  gasLogAudit(
+    user,
+    'Delete Activity',
+    'Activities',
+    actId,
+    'Deleted activity "' + actName + '" along with ' + deletedExpenses.length + ' expense(s), ' +
+    deletedReims.length + ' reimbursement(s), ' + deletedAdvances.length + ' advance(s), ' +
+    deletedSettlements.length + ' settlement(s), and ' + deletedTxns.length + ' transaction(s).'
+  );
+
+  return {
+    success: true,
+    activityId: actId,
+    name: actName,
+    deletedExpensesCount: deletedExpenses.length,
+    deletedReimbursementsCount: deletedReims.length,
+    deletedAdvancesCount: deletedAdvances.length,
+    deletedSettlementsCount: deletedSettlements.length,
+    deletedTransactionsCount: deletedTxns.length
   };
 }

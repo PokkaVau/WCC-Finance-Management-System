@@ -168,8 +168,8 @@ class UIEngine {
         }
       }
 
-      // Ensure select dropdowns are fresh
-      if (window.app && window.app.populateSelectDropdowns) {
+      // Ensure select dropdowns are fresh only when store data changed
+      if (window.app && window.app.populateSelectDropdowns && window.app._dropdownsDirty !== false) {
         window.app.populateSelectDropdowns();
       }
 
@@ -242,6 +242,43 @@ class UIEngine {
     else if (s === 'rejected' || s === 'cancelled') badgeClass = 'badge-rejected';
 
     return `<span class="badge ${badgeClass}">${status}</span>`;
+  }
+
+  // --- Reusable Delete Confirmation Modal ---
+  confirmDelete({ title = 'Confirm Delete', message = 'Are you sure?', detailsHtml = '', confirmText = 'Delete Permanently', onConfirm }) {
+    const titleEl = document.getElementById('confirm-delete-title');
+    const msgEl = document.getElementById('confirm-delete-message');
+    const detailsEl = document.getElementById('confirm-delete-details');
+    const confirmBtn = document.getElementById('btn-confirm-delete-action');
+
+    if (!confirmBtn) {
+      if (window.confirm(message) && typeof onConfirm === 'function') onConfirm();
+      return;
+    }
+
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    if (detailsEl) {
+      detailsEl.innerHTML = detailsHtml;
+      detailsEl.style.display = detailsHtml ? 'block' : 'none';
+    }
+    confirmBtn.textContent = confirmText;
+    confirmBtn.disabled = false;
+    confirmBtn.classList.remove('loading');
+
+    confirmBtn.onclick = async () => {
+      if (typeof onConfirm !== 'function') return;
+      if (this.setButtonLoading(confirmBtn, true, 'Deleting...') === false) return;
+      try {
+        await onConfirm();
+        this.closeModal('modal-confirm-delete');
+      } finally {
+        this.setButtonLoading(confirmBtn, false);
+        confirmBtn.textContent = confirmText;
+      }
+    };
+
+    this.openModal('modal-confirm-delete');
   }
 
   // --- Theme Toggle ---

@@ -33,7 +33,7 @@ class ExpensesModule {
     if (list.length === 0) {
       container.innerHTML = `
         <tr>
-          <td colspan="8" class="text-center py-5">
+          <td colspan="9" class="text-center py-5">
             <div class="empty-state">
               <div class="empty-state-icon">💸</div>
               <div class="empty-state-title">No expenses recorded</div>
@@ -46,6 +46,7 @@ class ExpensesModule {
     }
 
     const canEdit = window.auth && window.auth.canEditFinance();
+    const canDelete = window.auth && window.auth.canDeleteFinance();
 
     container.innerHTML = list.map(e => `
       <tr>
@@ -70,10 +71,19 @@ class ExpensesModule {
         </td>
         <td>${window.UI.getStatusBadge(e.status)}</td>
         <td class="actions-cell">
-          ${canEdit ? `
-            <button type="button" class="btn btn-outline btn-xs" onclick="window.expensesModule.openEditModal('${window.escapeHTML(e.id)}')" title="Edit Expense">
-              ✏️ Edit
-            </button>
+          ${(canEdit || canDelete) ? `
+            <div class="action-btn-group">
+              ${canEdit ? `
+                <button type="button" class="btn btn-outline btn-xs" onclick="window.expensesModule.openEditModal('${window.escapeHTML(e.id)}')" title="Edit Expense">
+                  ✏️ Edit
+                </button>
+              ` : ''}
+              ${canDelete ? `
+                <button type="button" class="btn btn-outline-danger btn-xs" onclick="window.expensesModule.confirmDeleteExpense('${window.escapeHTML(e.id)}')" title="Delete Expense">
+                  🗑️ Delete
+                </button>
+              ` : ''}
+            </div>
           ` : '-'}
         </td>
       </tr>
@@ -171,16 +181,55 @@ class ExpensesModule {
       if (accountGroup) accountGroup.style.display = 'block';
 
       this.render();
-      window.dashboardModule?.render();
       window.transactionsModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
+      window.reimbursementsModule?.render();
     } catch (err) {
       window.UI.showToast(`Failed to record expense: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }
+  }
+
+  confirmDeleteExpense(expenseId) {
+    if (!window.auth || !window.auth.canDeleteFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Manager can delete expense records.', 'error');
+      return;
+    }
+
+    const exp = (window.store.data.expenses || []).find(e => e.id === expenseId);
+    if (!exp) {
+      window.UI.showToast('Expense record not found: ' + expenseId, 'error');
+      return;
+    }
+
+    const hasReim = exp.isMemberPersonalExpense || (window.store.data.reimbursements || []).some(r => r.expenseId === exp.id || (exp.reimbursementId && r.id === exp.reimbursementId));
+
+    window.UI.confirmDelete({
+      title: 'Delete Expense Record',
+      message: `Are you sure you want to delete this expense record?`,
+      detailsHtml: `
+        <div><strong>Expense ID:</strong> ${window.escapeHTML(exp.id)}</div>
+        <div><strong>Activity:</strong> ${window.escapeHTML(exp.activityName || '-')}</div>
+        <div><strong>Description:</strong> ${window.escapeHTML(exp.description || '-')}</div>
+        <div><strong>Amount:</strong> ${window.UI.formatMoney(exp.amount)}</div>
+        ${hasReim ? '<div style="margin-top:6px;"><strong>Note:</strong> The linked member reimbursement claim will also be deleted and adjusted.</div>' : '<div style="margin-top:6px;">This will refund the amount back to the account balance and remove the linked ledger transaction.</div>'}
+      `,
+      confirmText: 'Delete Expense',
+      onConfirm: async () => {
+        try {
+          await window.api.request('deleteExpense', { expenseId: exp.id });
+          window.UI.showToast(`Expense ${exp.id} deleted successfully!`, 'success');
+          this.render();
+          window.transactionsModule?.render();
+          window.reimbursementsModule?.render();
+          if (window.store.activeView === 'activity-statement' && window.store.activeActivityId) {
+            window.activitiesModule?.renderStatement(window.store.activeActivityId);
+          }
+        } catch (err) {
+          window.UI.showToast(`Failed to delete expense: ${err.message}`, 'error');
+        }
+      }
+    });
   }
 
   toggleEditPersonalExpense(isPersonal) {
@@ -307,12 +356,8 @@ class ExpensesModule {
       window.UI.closeModal('modal-edit-expense');
       window.UI.showToast(`Expense ${expenseId} updated successfully!`, 'success');
       this.render();
-      window.dashboardModule?.render();
       window.transactionsModule?.render();
       window.reimbursementsModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
     } catch (err) {
       window.UI.showToast(`Failed to update expense: ${err.message}`, 'error');
     } finally {

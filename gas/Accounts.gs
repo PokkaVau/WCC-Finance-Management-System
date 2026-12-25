@@ -86,19 +86,23 @@ function gasUpdateAccount(payload, user) {
     throw new Error('Account ID not found: ' + accountId);
   }
 
-  // Schema Columns:
-  // 1: Account_ID, 2: Name, 3: Account_Type, 4: Account_Number, 5: Bank_Name,
-  // 6: Opening_Balance, 7: Current_Balance, 8: Status, 9: Branch_Name, 10: Routing_Number,
-  // 11: Notes, 12: Created_By, 13: Created_Date
-
-  if (payload.name) sheet.getRange(foundRow, 2).setValue(payload.name.trim());
-  if (payload.accountType) sheet.getRange(foundRow, 3).setValue(payload.accountType);
-  if (payload.accountNumber !== undefined) sheet.getRange(foundRow, 4).setValue(payload.accountNumber.trim());
-  if (payload.bankName !== undefined) sheet.getRange(foundRow, 5).setValue(payload.bankName.trim());
-  if (payload.status) sheet.getRange(foundRow, 8).setValue(payload.status);
-  if (payload.branchName !== undefined) sheet.getRange(foundRow, 9).setValue(payload.branchName.trim());
-  if (payload.routingNumber !== undefined) sheet.getRange(foundRow, 10).setValue(payload.routingNumber.trim());
-  if (payload.notes !== undefined) sheet.getRange(foundRow, 11).setValue(payload.notes.trim());
+  var oldRow = data[foundRow - 1];
+  var updatedRow = [
+    oldRow[0],
+    payload.name ? payload.name.trim() : (oldRow[1] || ''),
+    payload.accountType || oldRow[2] || '',
+    payload.accountNumber !== undefined ? payload.accountNumber.trim() : (oldRow[3] || ''),
+    payload.bankName !== undefined ? payload.bankName.trim() : (oldRow[4] || ''),
+    oldRow[5] || 0,
+    oldRow[6] || 0,
+    payload.status || oldRow[7] || 'Active',
+    payload.branchName !== undefined ? payload.branchName.trim() : (oldRow[8] || ''),
+    payload.routingNumber !== undefined ? payload.routingNumber.trim() : (oldRow[9] || ''),
+    payload.notes !== undefined ? payload.notes.trim() : (oldRow[10] || ''),
+    oldRow[11] || '',
+    oldRow[12] || ''
+  ];
+  sheet.getRange(foundRow, 1, 1, updatedRow.length).setValues([updatedRow]);
 
   gasLogAudit(
     user,

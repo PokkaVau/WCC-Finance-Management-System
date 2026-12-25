@@ -189,6 +189,10 @@ class AuthManager {
     return ['Admin', 'Finance Manager', 'Finance Officer'].includes(user.role);
   }
 
+  canDeleteFinance() {
+    return this.hasPermission('DELETE_TRANSACTIONS');
+  }
+
   checkAuthGate() {
     const loginWrapper = document.getElementById('login-screen-wrapper');
     const appContainer = document.querySelector('.app-container');

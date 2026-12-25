@@ -120,6 +120,36 @@
 }
 
 .btn-danger:hover {
+  background: #9E1F2A;
+}
+
+.btn-outline-danger {
+  background: var(--bg-surface);
+  border-color: rgba(182, 42, 53, 0.35);
+  color: var(--danger);
+}
+
+.btn-outline-danger:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #FFFFFF;
+}
+
+.btn-xs {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  gap: 4px;
+}
+
+.action-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.btn-danger:hover {
   background: var(--danger-hover);
 }
 

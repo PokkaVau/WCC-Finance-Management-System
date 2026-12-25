@@ -62,7 +62,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <a href="#" class="brand-logo" onclick="window.UI.navigateTo('dashboard')">
-          <img src="WCC_logo.png" alt="WCC Logo" class="brand-logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+          <img src="WCC_logo.png" alt="WCC Logo" class="brand-logo-img" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
           <div class="logo-badge" style="display:none;">WCC</div>
           <div class="brand-text-container">
             <span class="brand-title">We Can Change</span>
@@ -1736,6 +1736,24 @@
     </div>
   </div>
 
+  <!-- MODAL: CONFIRM DELETE (REUSABLE FOR ACTIVITY / EXPENSE / INCOME) -->
+  <div class="modal-backdrop" id="modal-confirm-delete">
+    <div class="modal-dialog" style="max-width:460px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirm-delete-title" style="color:var(--danger);">Confirm Delete</h3>
+        <button class="close-btn" onclick="window.UI.closeModal('modal-confirm-delete')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-delete-message" style="font-size:14px; color:var(--text-primary); margin-bottom:12px; line-height:1.5;"></p>
+        <div id="confirm-delete-details" style="display:none; background:var(--danger-light); color:var(--danger); border:1px solid rgba(182,42,53,0.2); border-radius:var(--radius-md); padding:12px 14px; font-size:12.5px; line-height:1.6;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="window.UI.closeModal('modal-confirm-delete')">Cancel</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-delete-action">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: EDIT EXPENSE -->
   <div class="modal-backdrop" id="modal-edit-expense">
     <div class="modal-dialog">
@@ -2125,7 +2143,7 @@
   <div id="login-screen-wrapper" style="display:flex; position:fixed; inset:0; background:linear-gradient(135deg, var(--bg-page) 0%, #EAEFF6 100%); z-index:9990; align-items:center; justify-content:center; padding:20px;">
     <div class="card" style="width:100%; max-width:440px; box-shadow:var(--shadow-xl); border-radius:var(--radius-xl); overflow:hidden;">
       <div style="background:linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 60%, var(--accent) 100%); padding:32px 28px; text-align:center; color:#fff; position:relative;">
-        <img src="WCC_logo.png" alt="WCC Logo" class="login-logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+        <img src="WCC_logo.png" alt="WCC Logo" class="login-logo-img" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
         <div class="logo-badge" style="display:none; width:52px; height:52px; font-size:20px; margin:0 auto 12px auto; box-shadow:0 4px 12px rgba(0,0,0,0.25);">
           WCC
         </div>

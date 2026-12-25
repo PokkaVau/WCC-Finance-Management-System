@@ -40,7 +40,7 @@ function gasCreateIncome(payload, user) {
     payload.activityName || 'General Fund',
     payload.incomeType,
     'Income received from ' + payload.sourceOrDonor,
-    Number(payload.amount),
+    amount,
     payload.paymentMethod,
     payload.accountId || '',
     payload.accountName || '',
@@ -55,7 +55,7 @@ function gasCreateIncome(payload, user) {
   ];
   appendSheetRow(GAS_CONFIG.SHEETS.TRANSACTIONS, txnRow);
 
-  gasLogAudit(user, 'Create Income', 'Income', incId, 'Received ৳' + payload.amount + ' from ' + payload.sourceOrDonor);
+  gasLogAudit(user, 'Create Income', 'Income', incId, 'Received ৳' + amount + ' from ' + payload.sourceOrDonor);
 
   return {
     id: incId,
@@ -99,36 +99,55 @@ function gasUpdateIncome(payload, user) {
 
   if (foundRow === -1) throw new Error('Income record not found with ID: ' + incomeId);
 
-  // Update Income sheet
-  incSheet.getRange(foundRow, 2).setValue(payload.date);
-  incSheet.getRange(foundRow, 3).setValue(payload.incomeType);
-  incSheet.getRange(foundRow, 4).setValue(payload.sourceOrDonor);
-  incSheet.getRange(foundRow, 5).setValue(payload.activityId || '');
-  incSheet.getRange(foundRow, 6).setValue(payload.activityName || 'General Fund');
-  incSheet.getRange(foundRow, 7).setValue(amount);
-  incSheet.getRange(foundRow, 8).setValue(payload.paymentMethod);
-  incSheet.getRange(foundRow, 9).setValue(payload.accountId || '');
-  incSheet.getRange(foundRow, 10).setValue(payload.accountName || '');
-  if (payload.referenceNumber !== undefined) incSheet.getRange(foundRow, 11).setValue(payload.referenceNumber);
-  if (payload.remarks !== undefined) incSheet.getRange(foundRow, 13).setValue(payload.remarks);
+  var oldRow = incData[foundRow - 1];
+  var oldRecord = {
+    id: oldRow[0],
+    date: oldRow[1],
+    sourceOrDonor: oldRow[3],
+    activityId: oldRow[4],
+    amount: oldRow[6],
+    referenceNumber: oldRow[10]
+  };
 
-  // Sync matching row in Transactions sheet
+  // Batch-update entire Income row in a single RPC call
+  var updatedIncRow = [
+    oldRow[0],
+    payload.date,
+    payload.incomeType,
+    payload.sourceOrDonor,
+    payload.activityId || '',
+    payload.activityName || 'General Fund',
+    amount,
+    payload.paymentMethod,
+    payload.accountId || '',
+    payload.accountName || '',
+    payload.referenceNumber !== undefined ? payload.referenceNumber : (oldRow[10] || ''),
+    oldRow[11] || '',
+    payload.remarks !== undefined ? payload.remarks : (oldRow[12] || ''),
+    oldRow[13] || '',
+    oldRow[14] || ''
+  ];
+  incSheet.getRange(foundRow, 1, 1, updatedIncRow.length).setValues([updatedIncRow]);
+
+  // Sync matching row in Transactions sheet in a single RPC call
   var txnSheet = getSheet(GAS_CONFIG.SHEETS.TRANSACTIONS);
   var txnData = txnSheet.getDataRange().getValues();
   for (var t = 1; t < txnData.length; t++) {
-    if (txnData[t][0] === incomeId || (txnData[t][2] === 'Income' && (txnData[t][12] === incData[foundRow - 1][3] || txnData[t][14] === incData[foundRow - 1][10]))) {
-      txnSheet.getRange(t + 1, 2).setValue(payload.date);
-      txnSheet.getRange(t + 1, 4).setValue(payload.activityId || '');
-      txnSheet.getRange(t + 1, 5).setValue(payload.activityName || 'General Fund');
-      txnSheet.getRange(t + 1, 6).setValue(payload.incomeType);
-      txnSheet.getRange(t + 1, 7).setValue('Income from ' + payload.sourceOrDonor);
-      txnSheet.getRange(t + 1, 8).setValue(amount);
-      txnSheet.getRange(t + 1, 9).setValue(payload.paymentMethod);
-      txnSheet.getRange(t + 1, 10).setValue(payload.accountId || '');
-      txnSheet.getRange(t + 1, 11).setValue(payload.accountName || '');
-      txnSheet.getRange(t + 1, 13).setValue(payload.sourceOrDonor);
-      txnSheet.getRange(t + 1, 14).setValue(payload.sourceOrDonor);
-      txnSheet.getRange(t + 1, 15).setValue(payload.referenceNumber || '');
+    if (matchesTransactionRow(txnData[t], 'Income', oldRecord)) {
+      var tr = txnData[t].slice();
+      tr[1] = payload.date;
+      tr[3] = payload.activityId || '';
+      tr[4] = payload.activityName || 'General Fund';
+      tr[5] = payload.incomeType;
+      tr[6] = 'Income from ' + payload.sourceOrDonor;
+      tr[7] = amount;
+      tr[8] = payload.paymentMethod;
+      tr[9] = payload.accountId || '';
+      tr[10] = payload.accountName || '';
+      tr[12] = payload.sourceOrDonor;
+      tr[13] = payload.sourceOrDonor;
+      tr[14] = payload.referenceNumber || '';
+      txnSheet.getRange(t + 1, 1, 1, tr.length).setValues([tr]);
       break;
     }
   }
@@ -140,5 +159,45 @@ function gasUpdateIncome(payload, user) {
     id: incomeId,
     amount: amount,
     sourceOrDonor: payload.sourceOrDonor
+  };
+}
+
+function gasDeleteIncome(payload, user) {
+  var incomeId = payload.incomeId || payload.id;
+  if (!incomeId) throw new Error('Income ID is required for deletion.');
+
+  var deleted = deleteMatchingRows(GAS_CONFIG.SHEETS.INCOME, function(row) {
+    return String(row[0] || '') === String(incomeId);
+  });
+
+  if (deleted.length === 0) throw new Error('Income record not found with ID: ' + incomeId);
+
+  var oldRow = deleted[0];
+  var oldRecord = {
+    id: oldRow[0],
+    date: oldRow[1],
+    sourceOrDonor: oldRow[3],
+    activityId: oldRow[4],
+    amount: oldRow[6],
+    referenceNumber: oldRow[10]
+  };
+
+  // Delete matching transaction row (stop after first match)
+  var matchedTxn = false;
+  deleteMatchingRows(GAS_CONFIG.SHEETS.TRANSACTIONS, function(row) {
+    if (matchedTxn) return false;
+    if (matchesTransactionRow(row, 'Income', oldRecord)) {
+      matchedTxn = true;
+      return true;
+    }
+    return false;
+  });
+
+  gasLogAudit(user, 'Delete Income', 'Income', incomeId, 'Deleted income of ৳' + Number(oldRow[6] || 0) + ' from ' + (oldRow[3] || 'Unknown'));
+
+  return {
+    success: true,
+    id: incomeId,
+    deletedAmount: Number(oldRow[6] || 0)
   };
 }

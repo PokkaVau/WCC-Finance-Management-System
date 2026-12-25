@@ -19,6 +19,57 @@ class ApiClient {
     this.apiUrl = storedUrl;
     this.activeRequests = new Map();
     this.isSyncing = false;
+    this.requestTimeoutMs = 20000; // Prevent indefinite hanging spinners
+  }
+
+  /**
+   * Fetch helper with AbortController timeout so requests never hang forever.
+   */
+  async fetchWithTimeout(url, options = {}, timeoutMs = this.requestTimeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s. Please check your Google Apps Script URL or internet connection.`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Safe local matcher linking a Transactions ledger row to an Expense/Income record
+   * (never matches empty reference numbers).
+   */
+  matchesLocalTransaction(txn, type, record) {
+    if (!txn || !record) return false;
+    if (txn.id === record.id || (txn.sourceId && txn.sourceId === record.id)) return true;
+    if (txn.type !== type) return false;
+
+    const txnRef = String(txn.referenceNumber || '').trim();
+    const recRef = String(record.referenceNumber || '').trim();
+    const txnAmt = Number(txn.amount || 0);
+    const recAmt = Number(record.amount || 0);
+
+    if (recRef && txnRef === recRef && Math.abs(txnAmt - recAmt) < 0.01) {
+      return true;
+    }
+
+    const txnDate = String(txn.date || '').substring(0, 10);
+    const recDate = String(record.date || '').substring(0, 10);
+    if (txnDate && recDate && txnDate === recDate && Math.abs(txnAmt - recAmt) < 0.01) {
+      if (type === 'Expense') {
+        return String(txn.description || '').trim() === String(record.description || '').trim() &&
+               String(txn.activityId || '') === String(record.activityId || '');
+      }
+      if (type === 'Income') {
+        return String(txn.receivedFrom || '').trim() === String(record.sourceOrDonor || '').trim();
+      }
+    }
+    return false;
   }
 
   setLiveMode(enabled, customUrl = null) {
@@ -38,11 +89,14 @@ class ApiClient {
   }
 
   /**
-   * Universal Request Dispatcher with In-flight Deduplication
+   * Universal Request Dispatcher with In-flight Deduplication & Timeout Protection
    */
   async request(action, payload = {}) {
-    // Generate request fingerprint for in-flight deduplication
-    const reqKey = `${action}:${JSON.stringify(payload)}`;
+    // Generate compact request fingerprint (avoid hashing giant base64 strings)
+    const fingerprintPayload = action === 'uploadDriveFile'
+      ? { fileName: payload.fileName, size: (payload.base64Content || '').length, activityId: payload.activityId }
+      : payload;
+    const reqKey = `${action}:${JSON.stringify(fingerprintPayload)}`;
     if (this.activeRequests.has(reqKey)) {
       console.warn(`[API] Duplicate request '${action}' debounced. Reusing in-flight promise.`);
       return this.activeRequests.get(reqKey);
@@ -54,45 +108,51 @@ class ApiClient {
       }
 
       try {
-          const currentUser = window.store.currentUser;
-          const userPayload = currentUser ? {
-            id: currentUser.id,
-            name: currentUser.name,
-            email: currentUser.email,
-            role: currentUser.role,
-            token: window.auth?.sessionToken || ''
-          } : null;
+        const currentUser = window.store.currentUser;
+        const userPayload = currentUser ? {
+          id: currentUser.id,
+          name: currentUser.name,
+          email: currentUser.email,
+          role: currentUser.role,
+          token: window.auth?.sessionToken || ''
+        } : null;
 
-          const response = await fetch(this.apiUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'text/plain;charset=utf-8' // CORS-safe header for Apps Script Web Apps
-            },
-            body: JSON.stringify({
-              action,
-              payload,
-              user: userPayload
-            })
-          });
+        const response = await this.fetchWithTimeout(this.apiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'text/plain;charset=utf-8' // CORS-safe header for Apps Script Web Apps
+          },
+          body: JSON.stringify({
+            action,
+            payload,
+            user: userPayload
+          })
+        });
 
         if (!response.ok) {
           throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
         }
 
-        const result = await response.json();
+        const rawText = await response.text();
+        let result;
+        try {
+          result = JSON.parse(rawText);
+        } catch (parseErr) {
+          throw new Error('Unexpected response from Google Apps Script. Make sure the latest script is deployed as a Web App with access set to "Anyone".');
+        }
+
         if (!result.success) {
           throw new Error(result.error || 'Unknown server error from Apps Script');
         }
 
-        // Apply mutation to local reactive state so frontend updates immediately
+        // Apply mutation to local reactive state (notify handles single batched saveState)
         const mutatedData = this.applyLocalMutation(action, payload, result.data);
-        window.store.saveState();
         window.store.notify(action, mutatedData || result.data);
 
         return mutatedData || result.data;
       } catch (error) {
         console.warn(`GAS API call '${action}' failed, falling back to local simulation:`, error);
-        window.UI.showToast(`Cloud API notice: ${error.message}. Saved to local session.`, 'warning');
+        window.UI.showToast(`Cloud API notice: ${error.message}. Saved to local session.`, 'warning', 5000);
         return this.handleMockRequest(action, payload);
       }
     })();
@@ -104,7 +164,7 @@ class ApiClient {
       // Clear from in-flight cache after short delay
       setTimeout(() => {
         this.activeRequests.delete(reqKey);
-      }, 500);
+      }, 400);
     }
   }
 
@@ -134,7 +194,7 @@ class ApiClient {
     }
 
     try {
-      const response = await fetch(this.apiUrl, {
+      const response = await this.fetchWithTimeout(this.apiUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'text/plain;charset=utf-8'
@@ -144,13 +204,19 @@ class ApiClient {
           payload: {},
           user: window.store.currentUser || { name: 'Admin', role: 'Admin' }
         })
-      });
+      }, 25000);
 
       if (!response.ok) {
         throw new Error(`HTTP Error ${response.status}: ${response.statusText}`);
       }
 
-      const res = await response.json();
+      const rawText = await response.text();
+      let res;
+      try {
+        res = JSON.parse(rawText);
+      } catch (e) {
+        throw new Error('Unexpected response from Google Apps Script during sync.');
+      }
       if (!res.success) {
         throw new Error(res.error || 'Failed to fetch data from Apps Script');
       }
@@ -174,15 +240,11 @@ class ApiClient {
       if (Array.isArray(cloudData.auditLogs)) storeData.auditLogs = cloudData.auditLogs;
       if (Array.isArray(cloudData.users) && cloudData.users.length > 0) storeData.users = cloudData.users;
 
-      window.store.saveState();
       window.store.notify('DATA_SYNCED', storeData);
 
       // Refresh current view
       if (window.UI) {
         window.UI.navigateTo(window.store.activeView || 'dashboard');
-      }
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
       }
 
       if (!silent) {
@@ -317,6 +379,7 @@ class ApiClient {
         if (!data.transactions) data.transactions = [];
         data.transactions.unshift({
           id: txnId,
+          sourceId: newExp.id,
           date: newExp.date,
           type: 'Expense',
           activityId: newExp.activityId,
@@ -335,7 +398,7 @@ class ApiClient {
           createdBy: newExp.createdBy
         });
 
-        window.store.logAction('Create Expense', 'Expenses', newExp.id, `Recorded expense of ৳${newExp.amount} for ${newExp.activityName}`);
+        window.store.logAction('Create Expense', 'Expenses', newExp.id, `Recorded expense of ৳${newExp.amount} for ${newExp.activityName}`, true);
         return newExp;
       }
 
@@ -344,6 +407,7 @@ class ApiClient {
         const exp = data.expenses.find(e => e.id === payload.expenseId);
         if (!exp) return null;
 
+        const oldSnapshot = { ...exp };
         const oldAmount = Number(exp.amount || 0);
         const oldAccountId = exp.accountId;
         const oldWasPersonal = !!exp.isMemberPersonalExpense;
@@ -406,9 +470,9 @@ class ApiClient {
           }
         }
 
-        // Sync matching transaction
+        // Sync matching transaction safely
         if (data.transactions) {
-          const txn = data.transactions.find(t => t.id === exp.id || (t.type === 'Expense' && (t.referenceNumber === exp.referenceNumber || (t.date === exp.date && t.description === exp.description))));
+          const txn = data.transactions.find(t => this.matchesLocalTransaction(t, 'Expense', oldSnapshot));
           if (txn) {
             txn.date = exp.date;
             txn.activityId = exp.activityId;
@@ -426,8 +490,64 @@ class ApiClient {
           }
         }
 
-        window.store.logAction('Update Expense', 'Expenses', exp.id, `Updated expense ${exp.id}: ৳${exp.amount} for ${exp.activityName}`);
+        window.store.logAction('Update Expense', 'Expenses', exp.id, `Updated expense ${exp.id}: ৳${exp.amount} for ${exp.activityName}`, true);
         return exp;
+      }
+
+      case 'deleteExpense': {
+        const expId = payload.expenseId || payload.id;
+        if (!data.expenses) return null;
+        const expIdx = data.expenses.findIndex(e => e.id === expId);
+        if (expIdx === -1) return null;
+
+        const [exp] = data.expenses.splice(expIdx, 1);
+        const amount = Number(exp.amount || 0);
+
+        // Find linked reimbursement (if any)
+        let linkedReim = null;
+        if (data.reimbursements) {
+          const rIdx = data.reimbursements.findIndex(r =>
+            (exp.reimbursementId && r.id === exp.reimbursementId) || r.expenseId === exp.id
+          );
+          if (rIdx !== -1) {
+            linkedReim = data.reimbursements.splice(rIdx, 1)[0];
+          }
+        }
+
+        // Revert balance and member ledger impacts cleanly
+        if (exp.isMemberPersonalExpense || linkedReim) {
+          const reimAmt = linkedReim ? Number(linkedReim.amount || amount) : amount;
+          const isPaidReim = linkedReim && linkedReim.approvalStatus === 'Paid';
+          if (data.members) {
+            const member = data.members.find(m =>
+              (linkedReim && m.id === linkedReim.memberId) || m.name === exp.paidBy || (linkedReim && m.name === linkedReim.memberName)
+            );
+            if (member) {
+              member.totalPersonalExpenses = Math.max(0, (member.totalPersonalExpenses || 0) - amount);
+              if (isPaidReim) {
+                member.totalReimbursed = Math.max(0, (member.totalReimbursed || 0) - reimAmt);
+              } else {
+                member.currentOutstanding = Math.max(0, (member.currentOutstanding || 0) - reimAmt);
+              }
+            }
+          }
+          if (isPaidReim && linkedReim.paymentAccountId && data.accounts) {
+            const paidAcc = data.accounts.find(a => a.id === linkedReim.paymentAccountId);
+            if (paidAcc) paidAcc.currentBalance += reimAmt;
+          }
+        } else if (exp.accountId && data.accounts) {
+          const acc = data.accounts.find(a => a.id === exp.accountId);
+          if (acc) acc.currentBalance += amount;
+        }
+
+        // Remove matching central transaction row
+        if (data.transactions) {
+          const txnIdx = data.transactions.findIndex(t => this.matchesLocalTransaction(t, 'Expense', exp));
+          if (txnIdx !== -1) data.transactions.splice(txnIdx, 1);
+        }
+
+        window.store.logAction('Delete Expense', 'Expenses', exp.id, `Deleted expense ${exp.id} (৳${amount}) for ${exp.activityName}`, true);
+        return { success: true, id: exp.id, deletedAmount: amount };
       }
 
       case 'createIncome': {
@@ -467,6 +587,7 @@ class ApiClient {
         if (!data.transactions) data.transactions = [];
         data.transactions.unshift({
           id: txnId,
+          sourceId: newInc.id,
           date: newInc.date,
           type: 'Income',
           activityId: newInc.activityId,
@@ -485,7 +606,7 @@ class ApiClient {
           createdBy: newInc.createdBy
         });
 
-        window.store.logAction('Create Income', 'Income', newInc.id, `Received ৳${newInc.amount} from ${newInc.sourceOrDonor}`);
+        window.store.logAction('Create Income', 'Income', newInc.id, `Received ৳${newInc.amount} from ${newInc.sourceOrDonor}`, true);
         return newInc;
       }
 
@@ -494,6 +615,7 @@ class ApiClient {
         const inc = data.income.find(i => i.id === payload.incomeId);
         if (!inc) return null;
 
+        const oldSnapshot = { ...inc };
         const oldAmount = Number(inc.amount || 0);
         const oldAccountId = inc.accountId;
         const newAmount = Number(payload.amount);
@@ -524,9 +646,9 @@ class ApiClient {
           if (newAcc) newAcc.currentBalance += newAmount;
         }
 
-        // Sync corresponding transaction
+        // Sync corresponding transaction safely
         if (data.transactions) {
-          const txn = data.transactions.find(t => t.id === inc.id || (t.type === 'Income' && (t.receivedFrom === inc.sourceOrDonor || t.referenceNumber === inc.referenceNumber)));
+          const txn = data.transactions.find(t => this.matchesLocalTransaction(t, 'Income', oldSnapshot));
           if (txn) {
             txn.date = inc.date;
             txn.activityId = inc.activityId;
@@ -543,8 +665,33 @@ class ApiClient {
           }
         }
 
-        window.store.logAction('Update Income', 'Income', inc.id, `Updated income ${inc.id}: ৳${inc.amount} from ${inc.sourceOrDonor}`);
+        window.store.logAction('Update Income', 'Income', inc.id, `Updated income ${inc.id}: ৳${inc.amount} from ${inc.sourceOrDonor}`, true);
         return inc;
+      }
+
+      case 'deleteIncome': {
+        const incId = payload.incomeId || payload.id;
+        if (!data.income) return null;
+        const incIdx = data.income.findIndex(i => i.id === incId);
+        if (incIdx === -1) return null;
+
+        const [inc] = data.income.splice(incIdx, 1);
+        const amount = Number(inc.amount || 0);
+
+        // Revert account balance addition
+        if (inc.accountId && data.accounts) {
+          const acc = data.accounts.find(a => a.id === inc.accountId);
+          if (acc) acc.currentBalance -= amount;
+        }
+
+        // Remove matching central transaction row
+        if (data.transactions) {
+          const txnIdx = data.transactions.findIndex(t => this.matchesLocalTransaction(t, 'Income', inc));
+          if (txnIdx !== -1) data.transactions.splice(txnIdx, 1);
+        }
+
+        window.store.logAction('Delete Income', 'Income', inc.id, `Deleted income ${inc.id} (৳${amount}) from ${inc.sourceOrDonor}`, true);
+        return { success: true, id: inc.id, deletedAmount: amount };
       }
 
       case 'createActivity': {
@@ -600,8 +747,179 @@ class ApiClient {
         act.responsiblePerson = payload.responsiblePerson;
         act.notes = payload.notes || '';
 
-        window.store.logAction('Update Activity', 'Activities', act.id, `Updated activity "${act.name}" (Budget: ৳${act.budget})`);
+        window.store.logAction('Update Activity', 'Activities', act.id, `Updated activity "${act.name}" (Budget: ৳${act.budget})`, true);
         return act;
+      }
+
+      case 'deleteActivity': {
+        const actId = payload.activityId || payload.id;
+        if (!actId) return null;
+
+        let act = null;
+        if (data.activities) {
+          const aIdx = data.activities.findIndex(a => a.id === actId);
+          if (aIdx !== -1) act = data.activities.splice(aIdx, 1)[0];
+        }
+        if (!act && data.projects) {
+          const pIdx = data.projects.findIndex(p => p.id === actId);
+          if (pIdx !== -1) act = data.projects.splice(pIdx, 1)[0];
+        }
+        if (!act) return null;
+
+        // Track linked expense IDs and handled reimbursement IDs
+        const deletedExpenseIds = new Set();
+        const handledReimIds = new Set();
+        let deletedExpensesCount = 0;
+
+        // 1. Delete linked expenses & revert account/member balances
+        if (data.expenses) {
+          const remainingExpenses = [];
+          for (const exp of data.expenses) {
+            if (exp.activityId === actId) {
+              deletedExpenseIds.add(exp.id);
+              deletedExpensesCount++;
+              const expAmt = Number(exp.amount || 0);
+              const linkedReim = (data.reimbursements || []).find(r =>
+                (exp.reimbursementId && r.id === exp.reimbursementId) || r.expenseId === exp.id
+              );
+
+              if (exp.isMemberPersonalExpense || linkedReim) {
+                const reimAmt = linkedReim ? Number(linkedReim.amount || expAmt) : expAmt;
+                const isPaidReim = linkedReim && linkedReim.approvalStatus === 'Paid';
+                if (linkedReim) handledReimIds.add(linkedReim.id);
+                if (data.members) {
+                  const member = data.members.find(m =>
+                    (linkedReim && m.id === linkedReim.memberId) || m.name === exp.paidBy || (linkedReim && m.name === linkedReim.memberName)
+                  );
+                  if (member) {
+                    member.totalPersonalExpenses = Math.max(0, (member.totalPersonalExpenses || 0) - expAmt);
+                    if (isPaidReim) {
+                      member.totalReimbursed = Math.max(0, (member.totalReimbursed || 0) - reimAmt);
+                    } else {
+                      member.currentOutstanding = Math.max(0, (member.currentOutstanding || 0) - reimAmt);
+                    }
+                  }
+                }
+                if (isPaidReim && linkedReim.paymentAccountId && data.accounts) {
+                  const paidAcc = data.accounts.find(a => a.id === linkedReim.paymentAccountId);
+                  if (paidAcc) paidAcc.currentBalance += reimAmt;
+                }
+              } else if (exp.accountId && data.accounts) {
+                const acc = data.accounts.find(a => a.id === exp.accountId);
+                if (acc) acc.currentBalance += expAmt;
+              }
+            } else {
+              remainingExpenses.push(exp);
+            }
+          }
+          data.expenses = remainingExpenses;
+        }
+
+        // 2. Delete linked reimbursements (revert any orphan reimbursement not handled above)
+        let deletedReimsCount = 0;
+        if (data.reimbursements) {
+          const remainingReims = [];
+          for (const reim of data.reimbursements) {
+            if (reim.activityId === actId || deletedExpenseIds.has(reim.expenseId)) {
+              deletedReimsCount++;
+              if (!handledReimIds.has(reim.id)) {
+                const reimAmt = Number(reim.amount || 0);
+                const isPaid = reim.approvalStatus === 'Paid';
+                if (data.members) {
+                  const member = data.members.find(m => m.id === reim.memberId || m.name === reim.memberName);
+                  if (member) {
+                    if (isPaid) member.totalReimbursed = Math.max(0, (member.totalReimbursed || 0) - reimAmt);
+                    else member.currentOutstanding = Math.max(0, (member.currentOutstanding || 0) - reimAmt);
+                  }
+                }
+                if (isPaid && reim.paymentAccountId && data.accounts) {
+                  const paidAcc = data.accounts.find(a => a.id === reim.paymentAccountId);
+                  if (paidAcc) paidAcc.currentBalance += reimAmt;
+                }
+              }
+            } else {
+              remainingReims.push(reim);
+            }
+          }
+          data.reimbursements = remainingReims;
+        }
+
+        // 3. Delete linked advances & settlements (refund unsettled advances back to source account)
+        let deletedAdvancesCount = 0;
+        if (data.advances) {
+          const remainingAdvances = [];
+          for (const adv of data.advances) {
+            if (adv.activityId === actId) {
+              deletedAdvancesCount++;
+              if (adv.status !== 'Settled' && adv.accountId && data.accounts) {
+                const acc = data.accounts.find(a => a.id === adv.accountId);
+                if (acc) acc.currentBalance += Number(adv.advanceAmount || 0);
+              }
+            } else {
+              remainingAdvances.push(adv);
+            }
+          }
+          data.advances = remainingAdvances;
+        }
+
+        if (data.advanceSettlements) {
+          const remainingSettlements = [];
+          for (const s of data.advanceSettlements) {
+            if (s.activityId === actId) {
+              // Reverse unused refund deposit if refunded on settlement
+              const refundDiff = Number(s.advanceAmount || 0) - Number(s.actualExpense || 0);
+              if (refundDiff > 0 && s.refundAccountId && data.accounts) {
+                const acc = data.accounts.find(a => a.id === s.refundAccountId);
+                if (acc) acc.currentBalance -= refundDiff;
+              }
+            } else {
+              remainingSettlements.push(s);
+            }
+          }
+          data.advanceSettlements = remainingSettlements;
+        }
+
+        // 4. Delete non-income transactions linked to this activity; keep & reassign Income to General Fund
+        if (data.transactions) {
+          data.transactions = data.transactions.filter(t => {
+            if (t.activityId === actId && t.type !== 'Income') return false;
+            if (t.activityId === actId && t.type === 'Income') {
+              t.activityId = null;
+              t.activityName = 'General Fund';
+            }
+            return true;
+          });
+        }
+
+        if (data.income) {
+          data.income.forEach(i => {
+            if (i.activityId === actId) {
+              i.activityId = null;
+              i.activityName = 'General Fund';
+            }
+          });
+        }
+
+        if (window.store.activeActivityId === actId) {
+          window.store.activeActivityId = null;
+        }
+
+        window.store.logAction(
+          'Delete Activity',
+          'Activities',
+          actId,
+          `Deleted activity "${act.name}" with ${deletedExpensesCount} expense(s), ${deletedReimsCount} reimbursement(s), and ${deletedAdvancesCount} advance(s)`,
+          true
+        );
+
+        return {
+          success: true,
+          activityId: actId,
+          name: act.name,
+          deletedExpensesCount,
+          deletedReimbursementsCount: deletedReimsCount,
+          deletedAdvancesCount
+        };
       }
 
       case 'createAdvance': {
@@ -895,17 +1213,14 @@ class ApiClient {
    */
   handleMockRequest(action, payload) {
     return new Promise((resolve) => {
-      setTimeout(() => {
-        let result = null;
-        if (action === 'getInitialData') {
-          result = window.store.data;
-        } else {
-          result = this.applyLocalMutation(action, payload, null);
-        }
-        window.store.saveState();
-        window.store.notify(action, result);
-        resolve(result);
-      }, 100);
+      let result = null;
+      if (action === 'getInitialData') {
+        result = window.store.data;
+      } else {
+        result = this.applyLocalMutation(action, payload, null);
+      }
+      window.store.notify(action, result);
+      resolve(result);
     });
   }
 

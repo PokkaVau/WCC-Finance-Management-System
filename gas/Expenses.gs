@@ -146,22 +146,41 @@ function gasUpdateExpense(payload, user) {
   var isPersonal = !!payload.isMemberPersonalExpense;
   var status = isPersonal ? 'Pending Reimbursement' : 'Paid';
 
-  // Update Expenses Sheet
-  expSheet.getRange(foundRow, 2).setValue(payload.date);
-  expSheet.getRange(foundRow, 3).setValue(payload.activityId);
-  expSheet.getRange(foundRow, 4).setValue(payload.activityName);
-  expSheet.getRange(foundRow, 5).setValue(payload.category);
-  expSheet.getRange(foundRow, 6).setValue(payload.description);
-  expSheet.getRange(foundRow, 7).setValue(amount);
-  expSheet.getRange(foundRow, 8).setValue(payload.paymentMethod);
-  expSheet.getRange(foundRow, 9).setValue(payload.accountId || '');
-  expSheet.getRange(foundRow, 10).setValue(payload.accountName || (isPersonal ? 'Pending Reimbursement' : ''));
-  expSheet.getRange(foundRow, 11).setValue(payload.paidBy);
-  expSheet.getRange(foundRow, 12).setValue(payload.vendorOrMember || '');
-  expSheet.getRange(foundRow, 13).setValue(payload.referenceNumber || '');
-  expSheet.getRange(foundRow, 15).setValue(status);
-  expSheet.getRange(foundRow, 16).setValue(isPersonal ? 'TRUE' : 'FALSE');
-  if (payload.remarks !== undefined) expSheet.getRange(foundRow, 21).setValue(payload.remarks);
+  var oldRow = expData[foundRow - 1];
+  var oldRecord = {
+    id: oldRow[0],
+    date: oldRow[1],
+    activityId: oldRow[2],
+    description: oldRow[5],
+    amount: oldRow[6],
+    referenceNumber: oldRow[12]
+  };
+
+  // Batch-update Expenses row in a single RPC call
+  var updatedExpRow = [
+    oldRow[0],
+    payload.date,
+    payload.activityId,
+    payload.activityName,
+    payload.category,
+    payload.description,
+    amount,
+    payload.paymentMethod,
+    payload.accountId || '',
+    payload.accountName || (isPersonal ? 'Pending Reimbursement' : ''),
+    payload.paidBy,
+    payload.vendorOrMember || '',
+    payload.referenceNumber || '',
+    oldRow[13] || '',
+    status,
+    isPersonal ? 'TRUE' : 'FALSE',
+    reimId,
+    oldRow[17] || '',
+    oldRow[18] || '',
+    oldRow[19] || '',
+    payload.remarks !== undefined ? payload.remarks : (oldRow[20] || '')
+  ];
+  expSheet.getRange(foundRow, 1, 1, updatedExpRow.length).setValues([updatedExpRow]);
 
   // Sync with Reimbursements Sheet if exists
   if (reimId) {
@@ -169,34 +188,38 @@ function gasUpdateExpense(payload, user) {
     var reimData = reimSheet.getDataRange().getValues();
     for (var r = 1; r < reimData.length; r++) {
       if (reimData[r][0] === reimId) {
-        reimSheet.getRange(r + 1, 7).setValue(payload.category);
-        reimSheet.getRange(r + 1, 8).setValue(payload.description);
-        reimSheet.getRange(r + 1, 9).setValue(amount);
-        reimSheet.getRange(r + 1, 5).setValue(payload.activityId);
-        reimSheet.getRange(r + 1, 6).setValue(payload.activityName);
+        var rr = reimData[r].slice();
+        rr[4] = payload.activityId;
+        rr[5] = payload.activityName;
+        rr[6] = payload.category;
+        rr[7] = payload.description;
+        rr[8] = amount;
+        reimSheet.getRange(r + 1, 1, 1, rr.length).setValues([rr]);
         break;
       }
     }
   }
 
-  // Sync with Transactions Sheet
+  // Sync with Transactions Sheet safely in a single RPC call
   var txnSheet = getSheet(GAS_CONFIG.SHEETS.TRANSACTIONS);
   var txnData = txnSheet.getDataRange().getValues();
   for (var t = 1; t < txnData.length; t++) {
-    if (txnData[t][0] === expenseId || (txnData[t][2] === 'Expense' && txnData[t][14] === expData[foundRow - 1][12])) {
-      txnSheet.getRange(t + 1, 2).setValue(payload.date);
-      txnSheet.getRange(t + 1, 4).setValue(payload.activityId);
-      txnSheet.getRange(t + 1, 5).setValue(payload.activityName);
-      txnSheet.getRange(t + 1, 6).setValue(payload.category);
-      txnSheet.getRange(t + 1, 7).setValue(payload.description);
-      txnSheet.getRange(t + 1, 8).setValue(amount);
-      txnSheet.getRange(t + 1, 9).setValue(payload.paymentMethod);
-      txnSheet.getRange(t + 1, 10).setValue(payload.accountId || '');
-      txnSheet.getRange(t + 1, 11).setValue(payload.accountName || (isPersonal ? 'Pending Reimbursement' : ''));
-      txnSheet.getRange(t + 1, 12).setValue(payload.paidBy);
-      txnSheet.getRange(t + 1, 14).setValue(payload.vendorOrMember || '');
-      txnSheet.getRange(t + 1, 15).setValue(payload.referenceNumber || '');
-      txnSheet.getRange(t + 1, 16).setValue(status);
+    if (matchesTransactionRow(txnData[t], 'Expense', oldRecord)) {
+      var tr = txnData[t].slice();
+      tr[1] = payload.date;
+      tr[3] = payload.activityId;
+      tr[4] = payload.activityName;
+      tr[5] = payload.category;
+      tr[6] = payload.description;
+      tr[7] = amount;
+      tr[8] = payload.paymentMethod;
+      tr[9] = payload.accountId || '';
+      tr[10] = payload.accountName || (isPersonal ? 'Pending Reimbursement' : '');
+      tr[11] = payload.paidBy;
+      tr[13] = payload.vendorOrMember || '';
+      tr[14] = payload.referenceNumber || '';
+      tr[15] = status;
+      txnSheet.getRange(t + 1, 1, 1, tr.length).setValues([tr]);
       break;
     }
   }
@@ -208,5 +231,58 @@ function gasUpdateExpense(payload, user) {
     id: expenseId,
     amount: amount,
     activityName: payload.activityName
+  };
+}
+
+function gasDeleteExpense(payload, user) {
+  var expenseId = payload.expenseId || payload.id;
+  if (!expenseId) throw new Error('Expense ID is required for deletion.');
+
+  var deleted = deleteMatchingRows(GAS_CONFIG.SHEETS.EXPENSES, function(row) {
+    return String(row[0] || '') === String(expenseId);
+  });
+
+  if (deleted.length === 0) throw new Error('Expense not found with ID: ' + expenseId);
+
+  var oldRow = deleted[0];
+  var reimId = String(oldRow[16] || '');
+  var oldRecord = {
+    id: oldRow[0],
+    date: oldRow[1],
+    activityId: oldRow[2],
+    description: oldRow[5],
+    amount: oldRow[6],
+    referenceNumber: oldRow[12]
+  };
+
+  // Delete linked reimbursement row if any
+  if (reimId) {
+    deleteMatchingRows(GAS_CONFIG.SHEETS.REIMBURSEMENTS, function(row) {
+      return String(row[0] || '') === reimId || String(row[3] || '') === String(expenseId);
+    });
+  } else {
+    deleteMatchingRows(GAS_CONFIG.SHEETS.REIMBURSEMENTS, function(row) {
+      return String(row[3] || '') === String(expenseId);
+    });
+  }
+
+  // Delete matching transaction row (stop after first match)
+  var matchedTxn = false;
+  deleteMatchingRows(GAS_CONFIG.SHEETS.TRANSACTIONS, function(row) {
+    if (matchedTxn) return false;
+    if (matchesTransactionRow(row, 'Expense', oldRecord)) {
+      matchedTxn = true;
+      return true;
+    }
+    return false;
+  });
+
+  gasLogAudit(user, 'Delete Expense', 'Expenses', expenseId, 'Deleted expense of ৳' + Number(oldRow[6] || 0) + ' for ' + (oldRow[3] || 'Unknown'));
+
+  return {
+    success: true,
+    id: expenseId,
+    deletedAmount: Number(oldRow[6] || 0),
+    reimbursementId: reimId
   };
 }

@@ -27,7 +27,7 @@ class IncomeModule {
     if (list.length === 0) {
       container.innerHTML = `
         <tr>
-          <td colspan="7" class="text-center py-5">
+          <td colspan="8" class="text-center py-5">
             <div class="empty-state">
               <div class="empty-state-icon">💰</div>
               <div class="empty-state-title">No income records</div>
@@ -40,6 +40,7 @@ class IncomeModule {
     }
 
     const canEdit = window.auth && window.auth.canEditFinance();
+    const canDelete = window.auth && window.auth.canDeleteFinance();
 
     container.innerHTML = list.map(i => `
       <tr>
@@ -56,10 +57,19 @@ class IncomeModule {
         </td>
         <td>${window.UI.getStatusBadge('Paid')}</td>
         <td class="actions-cell">
-          ${canEdit ? `
-            <button type="button" class="btn btn-outline btn-xs" onclick="window.incomeModule.openEditModal('${window.escapeHTML(i.id)}')" title="Edit Income">
-              ✏️ Edit
-            </button>
+          ${(canEdit || canDelete) ? `
+            <div class="action-btn-group">
+              ${canEdit ? `
+                <button type="button" class="btn btn-outline btn-xs" onclick="window.incomeModule.openEditModal('${window.escapeHTML(i.id)}')" title="Edit Income">
+                  ✏️ Edit
+                </button>
+              ` : ''}
+              ${canDelete ? `
+                <button type="button" class="btn btn-outline-danger btn-xs" onclick="window.incomeModule.confirmDeleteIncome('${window.escapeHTML(i.id)}')" title="Delete Income">
+                  🗑️ Delete
+                </button>
+              ` : ''}
+            </div>
           ` : '-'}
         </td>
       </tr>
@@ -118,16 +128,48 @@ class IncomeModule {
       window.UI.showToast('Income recorded successfully!', 'success');
       form.reset();
       this.render();
-      window.dashboardModule?.render();
       window.transactionsModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
     } catch (err) {
       window.UI.showToast(`Failed to record income: ${err.message}`, 'error');
     } finally {
       window.UI.setButtonLoading(submitBtn, false);
     }
+  }
+
+  confirmDeleteIncome(incomeId) {
+    if (!window.auth || !window.auth.canDeleteFinance()) {
+      window.UI.showToast('Permission denied: Only Admin and Finance Manager can delete income records.', 'error');
+      return;
+    }
+
+    const inc = (window.store.data.income || []).find(i => i.id === incomeId);
+    if (!inc) {
+      window.UI.showToast('Income record not found: ' + incomeId, 'error');
+      return;
+    }
+
+    window.UI.confirmDelete({
+      title: 'Delete Income Record',
+      message: `Are you sure you want to delete this income record from "${inc.sourceOrDonor}"?`,
+      detailsHtml: `
+        <div><strong>Income ID:</strong> ${window.escapeHTML(inc.id)}</div>
+        <div><strong>Type:</strong> ${window.escapeHTML(inc.incomeType || 'Income')}</div>
+        <div><strong>Amount:</strong> ${window.UI.formatMoney(inc.amount)}</div>
+        <div><strong>Account:</strong> ${window.escapeHTML(inc.accountName || inc.paymentMethod || '-')}</div>
+        <div style="margin-top:6px;">This will also reverse the account balance and remove the linked ledger transaction.</div>
+      `,
+      confirmText: 'Delete Income',
+      onConfirm: async () => {
+        try {
+          await window.api.request('deleteIncome', { incomeId: inc.id });
+          window.UI.showToast(`Income ${inc.id} deleted successfully!`, 'success');
+          this.render();
+          window.transactionsModule?.render();
+        } catch (err) {
+          window.UI.showToast(`Failed to delete income: ${err.message}`, 'error');
+        }
+      }
+    });
   }
 
   openEditModal(incomeId) {
@@ -219,11 +261,7 @@ class IncomeModule {
       window.UI.closeModal('modal-edit-income');
       window.UI.showToast(`Income ${incomeId} updated successfully!`, 'success');
       this.render();
-      window.dashboardModule?.render();
       window.transactionsModule?.render();
-      if (window.app && window.app.populateSelectDropdowns) {
-        window.app.populateSelectDropdowns();
-      }
     } catch (err) {
       window.UI.showToast(`Failed to update income: ${err.message}`, 'error');
     } finally {

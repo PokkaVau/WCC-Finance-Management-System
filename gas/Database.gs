@@ -3,33 +3,155 @@
  * Google Apps Script - Database Engine & Auto Schema Initializer
  */
 
+var _cachedSS = null;
+var _cachedSheets = {};
+
 function getSpreadsheet() {
+  if (_cachedSS) return _cachedSS;
   if (GAS_CONFIG.SPREADSHEET_ID && GAS_CONFIG.SPREADSHEET_ID.trim() !== '') {
-    return SpreadsheetApp.openById(GAS_CONFIG.SPREADSHEET_ID);
+    _cachedSS = SpreadsheetApp.openById(GAS_CONFIG.SPREADSHEET_ID);
+  } else {
+    _cachedSS = SpreadsheetApp.getActiveSpreadsheet();
   }
-  return SpreadsheetApp.getActiveSpreadsheet();
+  return _cachedSS;
 }
 
 function getSheet(sheetName) {
+  if (_cachedSheets[sheetName]) return _cachedSheets[sheetName];
   var ss = getSpreadsheet();
   var sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
     sheet = ss.insertSheet(sheetName);
   }
+  _cachedSheets[sheetName] = sheet;
   return sheet;
 }
 
 /**
- * Generate Guaranteed Unique Sequential ID
+ * Execute callback under a single ScriptLock (avoids redundant waitLock calls)
+ */
+var _lockDepth = 0;
+function withScriptLock(fn, timeoutMs) {
+  if (_lockDepth > 0) {
+    return fn();
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(timeoutMs || 15000);
+  _lockDepth++;
+  try {
+    return fn();
+  } finally {
+    _lockDepth--;
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Generate Guaranteed Unique Sequential ID (safe even after row deletions)
  * e.g., WCC-TXN-2026-000001
  */
 function generateUniqueId(prefix, sheetName) {
   var year = new Date().getFullYear();
   var sheet = getSheet(sheetName);
   var lastRow = sheet.getLastRow();
-  var nextNum = Math.max(1, lastRow); // row 1 is header
+  var maxNum = 0;
+
+  if (lastRow > 1) {
+    var ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    var targetPrefix = prefix + '-' + year + '-';
+    for (var i = 0; i < ids.length; i++) {
+      var val = String(ids[i][0] || '');
+      if (val.indexOf(targetPrefix) === 0) {
+        var num = parseInt(val.substring(targetPrefix.length), 10);
+        if (!isNaN(num) && num > maxNum) maxNum = num;
+      }
+    }
+  }
+
+  var nextNum = maxNum + 1;
   var paddedNum = ('000000' + nextNum).slice(-6);
   return prefix + '-' + year + '-' + paddedNum;
+}
+
+/**
+ * Delete all rows matching predicateFn(rowArray) efficiently bottom-to-top
+ * using contiguous sheet.deleteRows(startRow, count) calls.
+ * Returns array of deleted row arrays.
+ */
+function deleteMatchingRows(sheetName, predicateFn) {
+  var sheet = getSheet(sheetName);
+  var lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+
+  var data = sheet.getDataRange().getValues();
+  var indicesToDelete = [];
+  var deletedRows = [];
+
+  for (var i = 1; i < data.length; i++) {
+    if (predicateFn(data[i])) {
+      indicesToDelete.push(i + 1); // 1-based sheet row
+      deletedRows.push(data[i]);
+    }
+  }
+
+  if (indicesToDelete.length === 0) return [];
+
+  // Delete contiguous ranges bottom-to-top to keep row indices valid
+  var rangeEnd = indicesToDelete[indicesToDelete.length - 1];
+  var rangeStart = rangeEnd;
+
+  for (var j = indicesToDelete.length - 2; j >= 0; j--) {
+    if (indicesToDelete[j] === rangeStart - 1) {
+      rangeStart = indicesToDelete[j];
+    } else {
+      sheet.deleteRows(rangeStart, rangeEnd - rangeStart + 1);
+      rangeEnd = indicesToDelete[j];
+      rangeStart = rangeEnd;
+    }
+  }
+  sheet.deleteRows(rangeStart, rangeEnd - rangeStart + 1);
+
+  return deletedRows;
+}
+
+/**
+ * Match a transaction row safely without ever matching empty reference numbers.
+ */
+function matchesTransactionRow(txnRow, type, record) {
+  var txnId = String(txnRow[0] || '');
+  var recId = String(record.id || '');
+  if (recId && txnId === recId) return true;
+  if (String(txnRow[2] || '') !== type) return false;
+
+  var txnDate = normalizeSheetDate(txnRow[1]);
+  var recDate = normalizeSheetDate(record.date);
+  var txnAmount = Number(txnRow[7] || 0);
+  var recAmount = Number(record.amount || 0);
+  var txnRef = String(txnRow[14] || '').trim();
+  var recRef = String(record.referenceNumber || '').trim();
+
+  if (recRef && txnRef === recRef && Math.abs(txnAmount - recAmount) < 0.01) {
+    return true;
+  }
+
+  if (txnDate && recDate && txnDate === recDate && Math.abs(txnAmount - recAmount) < 0.01) {
+    if (type === 'Expense') {
+      return String(txnRow[6] || '').trim() === String(record.description || '').trim() &&
+             String(txnRow[3] || '').trim() === String(record.activityId || '').trim();
+    }
+    if (type === 'Income') {
+      return String(txnRow[12] || '').trim() === String(record.sourceOrDonor || '').trim();
+    }
+  }
+  return false;
+}
+
+function normalizeSheetDate(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone() || 'UTC', 'yyyy-MM-dd');
+  }
+  return String(val).substring(0, 10);
 }
 
 /**
@@ -215,17 +337,13 @@ function readSheetData(sheetName) {
 }
 
 /**
- * Append Row to Sheet with Concurrency Lock
+ * Append Row to Sheet (reuses active ScriptLock when already inside withScriptLock)
  */
 function appendSheetRow(sheetName, rowArray) {
-  var lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(10000); // 10s wait for lock
+  withScriptLock(function() {
     var sheet = getSheet(sheetName);
     sheet.appendRow(rowArray);
-  } finally {
-    lock.releaseLock();
-  }
+  }, 15000);
 }
 
 /**

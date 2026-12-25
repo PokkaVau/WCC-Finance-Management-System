@@ -6,6 +6,7 @@
 class StateStore {
   constructor() {
     this.listeners = [];
+    this._saveScheduled = false;
     this.loadState();
   }
 
@@ -53,7 +54,18 @@ class StateStore {
     this.isLiveMode = Boolean(storedUrl) && (storedMock !== 'true');
   }
 
-  saveState() {
+  saveState(immediate = false) {
+    if (immediate) {
+      this._flushSave();
+      return;
+    }
+    if (this._saveScheduled) return;
+    this._saveScheduled = true;
+    queueMicrotask(() => this._flushSave());
+  }
+
+  _flushSave() {
+    this._saveScheduled = false;
     try {
       localStorage.setItem(CONFIG.STORAGE_KEYS.CACHED_DATA, JSON.stringify(this.data));
     } catch (e) {
@@ -188,7 +200,7 @@ class StateStore {
   }
 
   // --- Audit Logger ---
-  logAction(action, module, recordId, details) {
+  logAction(action, module, recordId, details, skipSave = false) {
     const newLog = {
       id: `WCC-LOG-${Math.floor(100000 + Math.random() * 900000)}`,
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
@@ -200,7 +212,9 @@ class StateStore {
       details
     };
     this.data.auditLogs.unshift(newLog);
-    this.saveState();
+    if (!skipSave) {
+      this.saveState();
+    }
   }
 }
 

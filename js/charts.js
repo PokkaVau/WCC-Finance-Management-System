@@ -18,10 +18,24 @@ class ChartEngine {
   renderIncomeExpenseChart(canvasId) {
     const canvas = document.getElementById(canvasId);
     if (!canvas || typeof Chart === 'undefined') return;
-    this.destroyChart(canvasId);
 
     const kpis = window.store.getFinancialKPIs();
+    const values = [
+      kpis.totalIncome,
+      kpis.totalIncurredExpenses,
+      kpis.totalPaidExpenses,
+      kpis.pendingReimbursements
+    ];
 
+    // Reuse existing chart instance for instant, flicker-free updates
+    const existing = this.chartInstances[canvasId];
+    if (existing && existing.canvas === canvas) {
+      existing.data.datasets[0].data = values;
+      existing.update('none');
+      return;
+    }
+
+    this.destroyChart(canvasId);
     const ctx = canvas.getContext('2d');
     this.chartInstances[canvasId] = new Chart(ctx, {
       type: 'bar',
@@ -29,12 +43,7 @@ class ChartEngine {
         labels: ['Total Income', 'Incurred Expense', 'Directly Paid', 'Pending Reimbursement'],
         datasets: [{
           label: 'Amount (BDT)',
-          data: [
-            kpis.totalIncome,
-            kpis.totalIncurredExpenses,
-            kpis.totalPaidExpenses,
-            kpis.pendingReimbursements
-          ],
+          data: values,
           backgroundColor: [
             'rgba(22, 144, 83, 0.85)',
             'rgba(182, 42, 53, 0.85)',
@@ -48,6 +57,7 @@ class ChartEngine {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 250 },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -73,7 +83,6 @@ class ChartEngine {
   renderCategoryExpenseChart(canvasId) {
     const canvas = document.getElementById(canvasId);
     if (!canvas || typeof Chart === 'undefined') return;
-    this.destroyChart(canvasId);
 
     const expenses = window.store.data.expenses;
     const catMap = {};
@@ -90,17 +99,30 @@ class ChartEngine {
       '#E08A00', '#9E1F2A', '#6366F1', '#EC4899',
       '#8B5CF6', '#14B8A6', '#F97316', '#06B6D4'
     ];
-    const chartColors = labels.length 
-      ? labels.map((_, i) => colors[i % colors.length]) 
+    const chartLabels = labels.length ? labels : ['No Data'];
+    const chartData = data.length ? data : [1];
+    const chartColors = labels.length
+      ? labels.map((_, i) => colors[i % colors.length])
       : ['#B62A35'];
 
+    // Reuse existing chart instance instead of destroying & recreating
+    const existing = this.chartInstances[canvasId];
+    if (existing && existing.canvas === canvas) {
+      existing.data.labels = chartLabels;
+      existing.data.datasets[0].data = chartData;
+      existing.data.datasets[0].backgroundColor = chartColors;
+      existing.update('none');
+      return;
+    }
+
+    this.destroyChart(canvasId);
     const ctx = canvas.getContext('2d');
     this.chartInstances[canvasId] = new Chart(ctx, {
       type: 'doughnut',
       data: {
-        labels: labels.length ? labels : ['No Data'],
+        labels: chartLabels,
         datasets: [{
-          data: data.length ? data : [1],
+          data: chartData,
           backgroundColor: chartColors,
           borderWidth: 2,
           borderColor: '#ffffff'
@@ -109,6 +131,7 @@ class ChartEngine {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 250 },
         plugins: {
           legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11 } } },
           tooltip: {
